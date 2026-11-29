@@ -77,7 +77,7 @@ Each motor can be configured independently in one of three modes:
 
 ### One-Key Midpoint Calibration Service
 
-The hardware interface provides a custom one-key midpoint calibration service. `CalibrationOfs` is a protocol-level servo command — it recenters a motor's raw encoder to step 2048 regardless of how `sts_hardware_interface` is using that motor, so the service is a general hardware-maintenance utility, not tied to operating mode:
+The hardware interface provides a custom one-key midpoint calibration service. `CalibrationOfs` is a protocol-level servo command — it recenters a motor's raw encoder to step 2048 regardless of how `sts_hardware_interface` is using that motor, so the service itself is not tied to operating mode. It is only relevant for Mode 0 (position) joints, since only position control uses the midpoint:
 
 - Service: `/one_key_calibration`
 - Type: `sts_hardware_interface/srv/OneKeyCalibration`
@@ -90,6 +90,24 @@ Behavior:
 - Calibration executes on the hardware write thread via a queued request path.
 - Torque state is preserved per motor (restore only if it was enabled before calibration).
 - Verification is always performed after calibration writes, checking the raw position lands near step 2048 (the fixed `CalibrationOfs` target) — not the joint's configured `position_center_`, which is a separate, user-defined "0 rad" reference.
+
+```mermaid
+flowchart TD
+    A["/one_key_calibration request"] --> B["queued, run on the write thread"]
+    B --> C{"torque was enabled?"}
+    C -- yes --> D["disable torque"] --> E
+    C -- no --> E["CalibrationOfs: recenter to raw step 2048"]
+    E --> F["read position back"]
+    F --> G{"within 25 steps of 2048?"}
+    G -- yes --> H["log OK"]
+    G -- no --> I["log warning"]
+    H --> J{"torque was enabled,<br/>joint commanded, no e-stop?"}
+    I --> J
+    J -- yes --> K["re-enable torque"]
+    J -- no --> L["leave torque off"]
+```
+
+If disabling torque or `CalibrationOfs` fails on a motor, that motor is skipped and the request is reported as completed with errors.
 
 **⚠️ Untested:** Mock-mode behavior has unit test coverage (see Testing below), but this service has not been validated on real hardware, and neither mode has been exercised through the full launch stack.
 
@@ -351,6 +369,24 @@ Service introspection is enabled on `/emergency_stop`. Full request and response
 ros2 topic echo /emergency_stop/_service_event
 ```
 
+```mermaid
+stateDiagram-v2
+    [*] --> Running
+    Running --> Stopped: /emergency_stop data true
+    Stopped --> Running: /emergency_stop data false
+    note right of Stopped
+        on activate (next write cycle):
+        broadcast velocity-zero to ID 254 with acceleration 254,
+        disable torque on every joint, skip all further commands
+    end note
+    note left of Running
+        on release: re-enable torque on commanded joints only.
+        If any re-enable fails, stay stopped.
+    end note
+```
+
+This is the real-hardware path; in mock mode the write cycle clears every command to zero while the stop is active (see below).
+
 **Implementation:**
 The hardware interface creates a ROS 2 node and service server during `on_configure()`. The service callback directly sets an internal emergency stop flag, which is processed in the `write()` cycle. The node is spun in every `read()` cycle using `spin_some()` to process incoming service calls. Using a service rather than a topic provides delivery confirmation — the caller receives an explicit acknowledgment that the command was received.
 
@@ -401,6 +437,23 @@ The hardware interface automatically recovers from communication failures:
 3. Ping all motors to verify presence
 4. Reinitialize each motor with configured operating mode
 5. Re-enable torque on commanded joints (readonly joints remain torque-disabled)
+
+```mermaid
+flowchart TD
+    A["read or write error on a motor"] --> B["error counter + 1"]
+    B --> C{"5 consecutive errors?"}
+    C -- no --> D["tolerate: keep last state, carry on"]
+    C -- yes --> E["close and reopen the serial port"]
+    E -- fails --> F["return ERROR"]
+    E --> G["ping every motor<br/>(recovery_ping_retry_attempts, recovery_ping_retry_delay_ms)"]
+    G -- "a motor never answers" --> F
+    G --> H["InitMotor with its operating mode<br/>(torque on for commanded joints, off for read-only)"]
+    H -- fails --> F
+    H --> I["counter reset to 0, resume"]
+    F --> J["on_error: stop every motor and disable torque"]
+```
+
+Read and write errors are counted separately, and a successful read resets the read counter. A motor skipped because `read_cycle_budget_ms` ran out is not counted as an error.
 
 **Recovery Failure:**
 - If recovery fails, hardware interface transitions to ERROR state

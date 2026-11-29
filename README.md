@@ -81,7 +81,7 @@ Activating stops all motors immediately and disables torque.
 
 ## One-Key Midpoint Calibration
 
-**Untested on hardware.** This service sets a servo's current position as its midpoint (`CalibrationOfs`). It works for joints in any operating mode.
+**Untested on hardware.** This service sets a servo's current position as its midpoint (`CalibrationOfs`). It is only relevant for position-mode (Mode 0) joints, since only position control uses the midpoint; the service itself does not reject other modes.
 
 - Service: `/one_key_calibration`
 - Type: `sts_hardware_interface/srv/OneKeyCalibration`
@@ -91,13 +91,13 @@ Activating stops all motors immediately and disables torque.
 # Calibrate all configured joints
 ros2 service call /one_key_calibration sts_hardware_interface/srv/OneKeyCalibration "{motor_ids: []}"
 
-# Calibrate selected joints by motor ID, regardless of operating mode
+# Calibrate selected joints by motor ID (use Mode 0 joints)
 ros2 service call /one_key_calibration sts_hardware_interface/srv/OneKeyCalibration "{motor_ids: [1, 2]}"
 ```
 
 Behavior:
 
-- Empty `motor_ids` means "all joints" (any operating mode).
+- Empty `motor_ids` means "all configured joints", including any in Modes 1 and 2, where it has no useful effect. List the Mode 0 motor IDs explicitly to avoid that.
 - Torque state is preserved per motor:
   - If torque was enabled before calibration, it is disabled for calibration and restored afterwards.
   - If torque was disabled before calibration, it remains disabled.

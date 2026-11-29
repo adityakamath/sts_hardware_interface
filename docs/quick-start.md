@@ -393,21 +393,21 @@ ros2 service call /emergency_stop std_srvs/srv/SetBool "{data: false}"
 ros2 topic echo /emergency_stop/_service_event
 ```
 
-### 5. One-Key Midpoint Calibration (Mode 0 Only)
+### 5. One-Key Midpoint Calibration (Position Mode)
 
 ```bash
-# Calibrate all mode-0 joints
+# Calibrate all configured joints
 ros2 service call /one_key_calibration sts_hardware_interface/srv/OneKeyCalibration "{motor_ids: []}"
 
-# Calibrate selected mode-0 joints
+# Calibrate selected joints by motor ID
 ros2 service call /one_key_calibration sts_hardware_interface/srv/OneKeyCalibration "{motor_ids: [1, 2]}"
 ```
 
 Notes:
 
-- The service exists only when at least one joint is configured in operating mode 0.
-- `motor_ids: []` targets all mode-0 joints only.
-- Requests containing mode-1 or mode-2 motor IDs are rejected.
+- Calibration is only relevant for Mode 0 (position) joints, since only position control uses the midpoint. The service is created whenever the hardware interface is configured and does not reject other modes.
+- `motor_ids: []` targets all configured joints, including Mode 1 and 2 ones where it has no useful effect; list the Mode 0 motor IDs explicitly.
+- A request containing a motor ID that is not configured is rejected, as is a request made while another calibration is queued or running.
 - Torque state is preserved automatically per motor and post-write verification is always enabled.
 - **Untested:** this calibration path is currently untested on physical hardware.
 
