@@ -177,8 +177,8 @@ This node is recommended for all robots using STS motors to ensure safe operatio
 |-----------|------|---------|-------------|
 | `motor_id` | int | *required* | Motor ID on serial bus (1-253) |
 | `operating_mode` | int | 1 | 0=Position (closed-loop), 1=Velocity (closed-loop), 2=PWM (open-loop) |
-| `min_position` | double | 0.0 | Min position limit (radians, Mode 0 only) |
-| `max_position` | double | 6.283 | Max position limit (2π radians, Mode 0 only) |
+| `min_position` | double | 0.0 | Min position limit (radians, Mode 0 only). Also written to the servo's angle-limit registers, see below. |
+| `max_position` | double | 6.283 | Max position limit (2π radians, Mode 0 only). Also written to the servo's angle-limit registers, see below. |
 | `position_center_steps` | int | 4095 | Raw encoder step mapped to 0 rad, 0–4095 (Mode 0 only). Default gives [0, 2π) range; set to 2048 for approximately [−π, +π] range. |
 | `max_velocity_steps` | int | 3400 | Motor's max velocity in steps/s, model-dependent (Modes 0 and 1). Set per joint so different STS models can share a bus (STS3215: 3400, STS3032: 2900, STS3235: 3400). Also sets the default for `max_velocity` below. |
 | `max_velocity` | double | derived from `max_velocity_steps` | Max velocity limit (rad/s, Modes 0 and 1, optional) |
@@ -194,6 +194,8 @@ This node is recommended for all robots using STS motors to ensure safe operatio
 | `internal_max_acc` | int | *(omit)* | Internal acceleration cap register written to EEPROM (0–254), addr 85. Firmware-dependent on STS models. Omit to preserve existing EEPROM value. |
 | `internal_acc_coeff` | int | *(omit)* | Internal acceleration-profile coefficient written to EEPROM (0–254), addr 86. Firmware-dependent on STS models. Omit to preserve existing EEPROM value. |
 | `internal_control_period` | int | *(omit)* | Internal control-loop period register written to EEPROM (1–254), addr 81. Firmware-dependent on STS models. Omit to preserve existing EEPROM value. |
+
+**Servo angle limits:** On startup, each Mode 0 joint that declares `min_position`/`max_position` (and is not readonly) has those limits written to the servo's own min/max angle-limit registers (addrs 9 and 11), so the servo itself refuses to leave them. The registers are read first and written only when they differ, and the log shows the old and new values. This overrides limits left in EEPROM by another tool, such as a LeRobot calibration, which would otherwise stop a joint short of its range with no error. After `/one_key_calibration`, restart the hardware interface so the limits are rewritten in the new frame. See [design.md](docs/design.md) for details.
 
 **Readonly joints:** A joint with **no `<command_interface>` entries** is treated as readonly. It still requires `motor_id` and `operating_mode` (the mode register is written to EEPROM so state feedback is interpreted correctly), but torque is disabled at activation and the joint is excluded from all write loops. All 7 state interfaces are still exported and read every cycle.
 

@@ -97,6 +97,7 @@ STS-series tuning registers used by `sts_hardware_interface`:
 - `WriteDCoef` / `ReadDCoef`
 - `WriteICoef` / `ReadICoef`
 - `WriteProtectionCurrent` / `ReadProtectionCurrent`
+- `WriteMinAngleLimit` / `ReadMinAngleLimit` (addr 9) and `WriteMaxAngleLimit` / `ReadMaxAngleLimit` (addr 11)
 - `WriteOverloadTorque` / `ReadOverloadTorque`
 - `WriteReturnDelay` / `ReadReturnDelay`
 - `WriteDeadband` / `ReadDeadband`

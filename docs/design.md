@@ -46,7 +46,7 @@ The STS Hardware Interface is a `ros2_control` SystemInterface plugin that conne
 
 **Key transitions:**
 - **on_init()** → parses URDF params; detects read-only joints (no `<command_interface>` entries → `torque=0`, excluded from all write loops); builds servo/velocity/PWM mode index groups
-- **on_configure()** → creates `/emergency_stop` service (even in mock mode); opens serial port; pings all motors; writes optional EEPROM params (PID coefficients, `protection_current`, `overload_torque`, `return_delay`, `deadband`, `internal_*` registers) per joint
+- **on_configure()** → creates `/emergency_stop` service (even in mock mode); opens serial port; pings all motors; writes optional EEPROM params (PID coefficients, `protection_current`, `overload_torque`, `return_delay`, `deadband`, `internal_*` registers) per joint; writes each Mode 0 joint's `min_position`/`max_position` into the servo's angle-limit registers when they differ (see [Servo angle limits](#configuration-parameters))
 - **on_configure()** → creates `/one_key_calibration` (`sts_hardware_interface/srv/OneKeyCalibration`) unconditionally — calibration is mode-agnostic
 - **on_activate()** → `InitMotor(motor_id, mode, torque)` per joint — commanded joints: `torque=1`; read-only joints: `torque=0`. With `hold_position_on_activate=true`, each commanded position-mode joint's `position` command is then seeded from the motor's real position (retried per motor; activation fails if a position cannot be read) so the servo holds still instead of moving to the initial 0.0 command
 - **Active cycle** → `read()` sends one SyncRead request for every motor's feedback block, then collects each motor's reply (7 state interfaces); the whole read is time-boxed by `read_cycle_budget_ms`, and a motor that is skipped keeps its last state; `write()` uses SyncWrite per mode group when `use_sync_write=true` and >1 joint/group, else individual writes; read-only joints excluded from all write groups
@@ -266,8 +266,10 @@ Configure these per `<joint>` in your URDF:
 | --- | --- | --- | --- | --- |
 | `motor_id` | int | *required* | 1-253 | Motor ID on serial bus |
 | `operating_mode` | int | 1 | 0, 1, 2 | 0=Position, 1=Velocity, 2=PWM |
-| `min_position` | double | 0.0 | any | Min position limit (radians, Mode 0 only) |
-| `max_position` | double | 6.283 | any | Max position limit (radians, Mode 0 only) |
+| `min_position` | double | 0.0 | any | Min position limit (radians, Mode 0 only). Also written to the servo's own angle-limit registers, see below. |
+| `max_position` | double | 6.283 | any | Max position limit (radians, Mode 0 only). Also written to the servo's own angle-limit registers, see below. |
+
+**Servo angle limits.** In `on_configure()`, each Mode 0 joint that is not read-only and has position limits gets those limits written into the servo's min/max angle-limit registers (addrs 9 and 11), so the servo itself enforces them. Positive radians are fewer steps, so `max_position` becomes the servo's *minimum* (`radians_to_raw_position` with the joint's `position_center_steps`, clamped to 0–4095). The registers are read first and written only when they differ, so a normal start does no EEPROM writes, and the log shows the old and new values when it does. This overrides limits left in EEPROM by another tool, such as a LeRobot calibration: a stale minimum otherwise stops a joint short of its URDF range with no error, because the servo refuses the move. A range that leaves no servo range (`min` ≥ `max` in steps) fails `on_configure()`. After `/one_key_calibration` recenters a servo, restart the hardware interface so the limits are rewritten in the new frame.
 | `position_center_steps` | int | 4095 | 0–4095 | Raw encoder step mapped to 0 rad (Mode 0 only). Default gives [0, 2π) range; set to 2048 for approximately [−π, +π] range. |
 | `max_velocity_steps` | int | 3400 | > 0 | Motor's maximum velocity in steps/s, model-dependent (Modes 0 and 1). Set per joint so different STS models can share a bus (STS3215: 3400, STS3032: 2900). Also sets the default for `max_velocity` below. |
 | `max_velocity` | double | derived from `max_velocity_steps` | > 0.0 | Max velocity limit (rad/s, Modes 0 and 1) |

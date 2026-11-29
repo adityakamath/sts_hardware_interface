@@ -57,6 +57,39 @@ TEST(ConversionsTest, RadiansToRawPosition_StaysInRange) {
   }
 }
 
+// ---- position_limits_to_raw ----
+
+/** @brief The joint's upper limit becomes the servo's minimum: positive radians are fewer steps */
+TEST(ConversionsTest, PositionLimitsToRaw_UpperLimitIsServoMinimum) {
+  // SO101 wrist_flex +-1.65806 rad about center 2048, the case that stalled at +0.03 rad when a
+  // stale servo minimum of 2027 steps was left in EEPROM.
+  const auto [lo, hi] = position_limits_to_raw(-1.65806, 1.65806, 2048);
+  EXPECT_EQ(lo, 967);
+  EXPECT_EQ(hi, 3129);
+  EXPECT_LT(lo, hi);
+}
+
+/** @brief An asymmetric range (SO101 gripper) maps each end to the matching servo register */
+TEST(ConversionsTest, PositionLimitsToRaw_AsymmetricRange) {
+  const auto [lo, hi] = position_limits_to_raw(-1.74533, 0.174533, 2048);
+  EXPECT_EQ(lo, 1934);
+  EXPECT_EQ(hi, 3186);
+}
+
+/** @brief Round trip: the limit registers read back as the joint range, to within one step */
+TEST(ConversionsTest, PositionLimitsToRaw_RoundTrip) {
+  const auto [lo, hi] = position_limits_to_raw(-1.0, 0.5, 2048);
+  EXPECT_NEAR(raw_position_to_radians(hi, 2048), -1.0, STEPS_TO_RAD);
+  EXPECT_NEAR(raw_position_to_radians(lo, 2048), 0.5, STEPS_TO_RAD);
+}
+
+/** @brief A range wider than the encoder clamps to the full [0, 4095] */
+TEST(ConversionsTest, PositionLimitsToRaw_ClampsToEncoderRange) {
+  const auto [lo, hi] = position_limits_to_raw(-10.0, 10.0, 2048);
+  EXPECT_EQ(lo, 0);
+  EXPECT_EQ(hi, 4095);
+}
+
 // ---- raw_velocity_to_rad_s ----
 
 /** @brief Raw velocity to rad/s: zero */

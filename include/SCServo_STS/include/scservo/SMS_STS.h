@@ -270,6 +270,10 @@ class SMS_STS : public SCSerial
 	virtual int ReadICoef(u8 ID, u8 mode);
 	virtual int WriteProtectionCurrent(u8 ID, u16 value);
 	virtual int ReadProtectionCurrent(u8 ID);
+	virtual int WriteMinAngleLimit(u8 ID, u16 value);
+	virtual int ReadMinAngleLimit(u8 ID);
+	virtual int WriteMaxAngleLimit(u8 ID, u16 value);
+	virtual int ReadMaxAngleLimit(u8 ID);
 	virtual int WriteOverloadTorque(u8 ID, u8 value);
 	virtual int ReadOverloadTorque(u8 ID);
 	virtual int WriteReturnDelay(u8 ID, u8 value);

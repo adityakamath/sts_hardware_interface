@@ -705,6 +705,35 @@ hardware_interface::CallbackReturn STSHardwareInterface::on_configure(
     }
   }
 
+  // Write each position-mode joint's URDF limits into the servo's own angle-limit registers, so
+  // the servo itself enforces them. Limits left in EEPROM by an earlier calibration (e.g.
+  // LeRobot's) otherwise silently stop a joint short of its URDF range. Written only when they
+  // differ, to spare the EEPROM; read-only joints are never touched.
+  for (const auto & joint : joints_) {
+    if (joint.readonly || joint.operating_mode != MODE_SERVO || !joint.has_position_limits) continue;
+    const auto [lo, hi] = conversions::position_limits_to_raw(
+      joint.position_min, joint.position_max, joint.position_center);
+    if (lo >= hi) {
+      RCLCPP_ERROR(logger_, "Motor %d (joint '%s'): position limits [%.3f, %.3f] rad leave no servo range ([%d, %d] steps with center %d)",
+        joint.motor_id, joint.name.c_str(), joint.position_min, joint.position_max, lo, hi, joint.position_center);
+      return hardware_interface::CallbackReturn::ERROR;
+    }
+    // A failed read returns -1, which never equals lo/hi, so it falls through to the write.
+    const int old_lo = servo_->ReadMinAngleLimit(joint.motor_id);
+    const int old_hi = servo_->ReadMaxAngleLimit(joint.motor_id);
+    if (old_lo == lo && old_hi == hi) continue;
+    for (const auto & r : {
+        check(servo_->WriteMinAngleLimit(joint.motor_id, static_cast<u16>(lo)), "WriteMinAngleLimit"),
+        check(servo_->WriteMaxAngleLimit(joint.motor_id, static_cast<u16>(hi)), "WriteMaxAngleLimit")}) {
+      if (r.has_value()) {
+        RCLCPP_ERROR(logger_, "Motor %d (joint '%s'): %s", joint.motor_id, joint.name.c_str(), r->c_str());
+        return hardware_interface::CallbackReturn::ERROR;
+      }
+    }
+    RCLCPP_INFO(logger_, "Motor %d (joint '%s'): servo angle limits [%d, %d] -> [%d, %d] steps, from position limits [%.3f, %.3f] rad",
+      joint.motor_id, joint.name.c_str(), old_lo, old_hi, lo, hi, joint.position_min, joint.position_max);
+  }
+
   RCLCPP_INFO(logger_, "Configuration complete");
 
   return hardware_interface::CallbackReturn::SUCCESS;
