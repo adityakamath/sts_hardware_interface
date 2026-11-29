@@ -92,6 +92,9 @@ target_link_libraries(${PROJECT_NAME}_plugin
 if(APPLE)
   find_package(Python3 REQUIRED COMPONENTS Development)
   target_link_libraries(${PROJECT_NAME}_plugin Python3::Python)
+  # motor_diagnostics_node links control_msgs' *_generator_py, whose undefined Python symbols
+  # only resolve if the executable itself links libpython (else dyld aborts at startup).
+  target_link_libraries(motor_diagnostics_node Python3::Python)
 endif()
 
 rosidl_get_typesupport_target(cpp_typesupport_target ${PROJECT_NAME} "rosidl_typesupport_cpp")
