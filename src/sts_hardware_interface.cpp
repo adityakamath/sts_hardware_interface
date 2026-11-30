@@ -442,6 +442,33 @@ hardware_interface::CallbackReturn STSHardwareInterface::on_init(
       }
     }
 
+    // Optional initial position (Mode 0 only): where the servo is told to go on activation,
+    // instead of the 0.0 rad every position command otherwise starts at.
+    if (joint.parameters.count("initial_position")) {
+      if (joints_[i].operating_mode != MODE_SERVO) {
+        RCLCPP_WARN(logger_, "Joint '%s': initial_position is ignored in operating mode %d (only used in position mode %d)",
+          joint.name.c_str(), joints_[i].operating_mode, MODE_SERVO);
+      } else {
+        double initial = 0.0;
+        try {
+          initial = std::stod(joint.parameters.at("initial_position"));
+        } catch (const std::exception &) {
+          RCLCPP_ERROR(logger_, "Joint '%s': Invalid initial_position value: '%s' (must be a valid number)",
+            joint.name.c_str(), joint.parameters.at("initial_position").c_str());
+          return hardware_interface::CallbackReturn::ERROR;
+        }
+        if (!std::isfinite(initial) ||
+          (joints_[i].has_position_limits &&
+          (initial < joints_[i].position_min || initial > joints_[i].position_max)))
+        {
+          RCLCPP_ERROR(logger_, "Joint '%s': initial_position %.3f is not finite or outside the position limits [%.3f, %.3f]",
+            joint.name.c_str(), initial, joints_[i].position_min, joints_[i].position_max);
+          return hardware_interface::CallbackReturn::ERROR;
+        }
+        joints_[i].initial_position = initial;
+      }
+    }
+
     RCLCPP_INFO(logger_, "Joint '%s': motor_id=%d, mode=%d, read-only=%s, limits: pos[%.2f, %.2f] vel[%.2f] eff[%.2f], max_velocity_steps=%d",
       joint.name.c_str(), joints_[i].motor_id, joints_[i].operating_mode,
       joints_[i].readonly ? "true" : "false",
@@ -753,13 +780,14 @@ hardware_interface::CallbackReturn STSHardwareInterface::on_activate(
       logger_,
       "Mock mode: Motors initialized (simulated)");
 
-    // Zero position and velocity for all joints (if enabled)
+    // Reset position and velocity for all joints (if enabled). A joint with an initial_position
+    // starts there (nothing physical to drive); the rest start at zero.
     if (reset_states_on_activate_) {
       for (size_t i = 0; i < joints_.size(); ++i) {
-        put_state(ST_POSITION, i, 0.0);
+        put_state(ST_POSITION, i, joints_[i].initial_position.value_or(0.0));
         put_state(ST_VELOCITY, i, 0.0);
       }
-      RCLCPP_INFO(logger_, "Mock mode: Odometry initialized to zero (position and velocity)");
+      RCLCPP_INFO(logger_, "Mock mode: Odometry initialized (position at initial_position or zero, velocity zero)");
     } else {
       RCLCPP_INFO(logger_, "Mock mode: State reset disabled - preserving existing odometry");
     }
@@ -871,6 +899,10 @@ double STSHardwareInterface::cmd_default(CmdKind kind, size_t i) const
   // (see DEFAULT_ACCELERATION). Velocity-mode (wheel) joints keep ACC=0 for proportional scaling.
   if (kind == CMD_ACCELERATION && joints_[i].operating_mode == MODE_SERVO) {
     return DEFAULT_ACCELERATION;
+  }
+  // The servo is sent this position on activation until a controller writes its own command.
+  if (kind == CMD_POSITION && joints_[i].initial_position.has_value()) {
+    return *joints_[i].initial_position;
   }
   return 0.0;
 }
