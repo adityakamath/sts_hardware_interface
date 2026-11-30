@@ -46,10 +46,10 @@ The STS Hardware Interface is a `ros2_control` SystemInterface plugin that conne
 
 **Key transitions:**
 - **on_init()** → parses URDF params; detects read-only joints (no `<command_interface>` entries → `torque=0`, excluded from all write loops); builds servo/velocity/PWM mode index groups
-- **on_configure()** → creates `/emergency_stop` service (even in mock mode); opens serial port; pings all motors; writes optional EEPROM params (PID coefficients, `protection_current`, `overload_torque`, `return_delay`) per joint
+- **on_configure()** → creates `/emergency_stop` service (even in mock mode); opens serial port; pings all motors; writes optional EEPROM params (PID coefficients, `protection_current`, `overload_torque`, `return_delay`, `deadband`, `internal_*` registers) per joint; writes each Mode 0 joint's `min_position`/`max_position` into the servo's angle-limit registers when they differ (see [Servo angle limits](#configuration-parameters))
 - **on_configure()** → creates `/one_key_calibration` (`sts_hardware_interface/srv/OneKeyCalibration`) unconditionally — calibration is mode-agnostic
 - **on_activate()** → `InitMotor(motor_id, mode, torque)` per joint — commanded joints: `torque=1`; read-only joints: `torque=0`. With `hold_position_on_activate=true`, each commanded position-mode joint's `position` command is then seeded from the motor's real position (retried per motor; activation fails if a position cannot be read) so the servo holds still instead of moving to the initial 0.0 command
-- **Active cycle** → `read()` calls `FeedBack(motor_id)` per joint (individual reads, 7 state interfaces); `write()` uses SyncWrite per mode group when `use_sync_write=true` and >1 joint/group, else individual writes; read-only joints excluded from all write groups
+- **Active cycle** → `read()` sends one SyncRead request for every motor's feedback block, then collects each motor's reply (7 state interfaces); the whole read is time-boxed by `read_cycle_budget_ms`, and a motor that is skipped keeps its last state; `write()` uses SyncWrite per mode group when `use_sync_write=true` and >1 joint/group, else individual writes; read-only joints excluded from all write groups
 - **on_deactivate()** → `stop_motor()` per joint (individual writes), `EnableTorque(0)` all joints; returns to INACTIVE — may call `on_activate()` again or `on_cleanup()` to close serial
 - **on_cleanup() / on_shutdown()** → disables torque, closes serial port
 
@@ -77,7 +77,7 @@ Each motor can be configured independently in one of three modes:
 
 ### One-Key Midpoint Calibration Service
 
-The hardware interface provides a custom one-key midpoint calibration service. `CalibrationOfs` is a protocol-level servo command — it recenters a motor's raw encoder to step 2048 regardless of how `sts_hardware_interface` is using that motor, so the service is a general hardware-maintenance utility, not tied to operating mode:
+The hardware interface provides a custom one-key midpoint calibration service. `CalibrationOfs` is a protocol-level servo command — it recenters a motor's raw encoder to step 2048 regardless of how `sts_hardware_interface` is using that motor, so the service itself is not tied to operating mode. It is only relevant for Mode 0 (position) joints, since only position control uses the midpoint:
 
 - Service: `/one_key_calibration`
 - Type: `sts_hardware_interface/srv/OneKeyCalibration`
@@ -90,6 +90,24 @@ Behavior:
 - Calibration executes on the hardware write thread via a queued request path.
 - Torque state is preserved per motor (restore only if it was enabled before calibration).
 - Verification is always performed after calibration writes, checking the raw position lands near step 2048 (the fixed `CalibrationOfs` target) — not the joint's configured `position_center_`, which is a separate, user-defined "0 rad" reference.
+
+```mermaid
+flowchart TD
+    A["/one_key_calibration request"] --> B["queued, run on the write thread"]
+    B --> C{"torque was enabled?"}
+    C -- yes --> D["disable torque"] --> E
+    C -- no --> E["CalibrationOfs: recenter to raw step 2048"]
+    E --> F["read position back"]
+    F --> G{"within 25 steps of 2048?"}
+    G -- yes --> H["log OK"]
+    G -- no --> I["log warning"]
+    H --> J{"torque was enabled,<br/>joint commanded, no e-stop?"}
+    I --> J
+    J -- yes --> K["re-enable torque"]
+    J -- no --> L["leave torque off"]
+```
+
+If disabling torque or `CalibrationOfs` fails on a motor, that motor is skipped and the request is reported as completed with errors.
 
 **⚠️ Untested:** Mock-mode behavior has unit test coverage (see Testing below), but this service has not been validated on real hardware, and neither mode has been exercised through the full launch stack.
 
@@ -137,7 +155,7 @@ A joint with **no `<command_interface>` entries** in the URDF is treated as a re
 
 - Torque is disabled at `on_activate()` via `InitMotor(id, mode, 0)` and remains disabled for the entire session, including after emergency stop release.
 - The joint is excluded from all mode-grouped write loops (`servo_motor_indices_`, `velocity_motor_indices_`, `pwm_motor_indices_`), so `write()` requires zero per-joint guards.
-- All 7 state interfaces are still exported and the motor is still read every cycle — readonly joints appear in `/joint_states` and `/dynamic_joint_states` normally.
+- All 7 state interfaces are still exported and the motor is still read every cycle — readonly joints appear in `/joint_states` and `/state_interfaces_broadcaster/values` normally.
 - No command interfaces are exported, so no controller can claim the joint for commanding.
 - `motor_id` and `operating_mode` are still required — `InitMotor` writes the mode register to EEPROM so feedback data (position, velocity) is interpreted correctly.
 - EEPROM parameters (`p/d/i_coefficient`, `protection_current`, `overload_torque`, `return_delay`) are still parsed and written if present — this protects the motor even if torque is enabled externally.
@@ -193,26 +211,20 @@ The `joint_state_broadcaster` publishes motor state to two topics:
 - Contains: `position`, `velocity`, and `effort` fields
 - Always available without configuration
 
-**Additional state (`/dynamic_joint_states`):**
-- Message type: `control_msgs/DynamicJointState`
-- Contains all configured state interfaces including extended diagnostics
-- **Requires explicit listing of ALL desired interfaces** (standard and custom) in controller YAML:
+**Additional state (`/state_interfaces_broadcaster/{names,values}`):**
+- Message types: `control_msgs/Keys` (latched, `<joint>/<interface>` names) and `control_msgs/Float64Values` (values in the same order)
+- Published by `state_interfaces_broadcaster`, the same on Kilted and Lyrical (`/dynamic_joint_states` is not published on Lyrical and newer)
+- **Requires explicit listing of the desired `<joint>/<interface>` keys** in controller YAML:
 
 ```yaml
-joint_state_broadcaster:
+state_interfaces_broadcaster:
   ros__parameters:
-    joints:
-      - wheel_joint
-      - arm_joint
-    # IMPORTANT: Must list ALL standard interfaces, custom interfaces are optional
     interfaces:
-      - position      # Standard - required for /dynamic_joint_states
-      - velocity      # Standard - required for /dynamic_joint_states
-      - effort        # Standard - required for /dynamic_joint_states
-      - voltage       # Custom
-      - temperature   # Custom
-      - current       # Custom
-      - is_moving     # Custom
+      - wheel_joint/effort
+      - wheel_joint/voltage
+      - wheel_joint/temperature
+      - wheel_joint/current
+      - wheel_joint/is_moving
 ```
 
 See [config/mixed_mode_controllers.yaml](../config/mixed_mode_controllers.yaml) for a complete example.
@@ -230,6 +242,7 @@ Configure these at the `<hardware>` level in your URDF:
 | `serial_port` | string | *required* | Valid path | Serial port path (e.g., `/dev/ttyACM0`) |
 | `baud_rate` | int | 1000000 | 9600, 19200, 38400, 57600, 115200, 500000, 1000000 | Communication baud rate |
 | `communication_timeout_ms` | int | 100 | 1-1000 | Serial communication timeout (ms) |
+| `read_cycle_budget_ms` | int | 15 | 1-1000 | Time budget (ms) for the per-cycle SyncRead replies across all motors. Once it is spent, the remaining motors are skipped for that cycle (their last state is kept, and it is not counted as a read error). Without it, each unresponsive motor could block for up to `communication_timeout_ms` and the delays would stack within one cycle. |
 | `use_sync_write` | bool | true | true/false | Batch commands for multiple motors |
 | `enable_mock_mode` | bool | false | true/false | Simulation mode (no hardware required) |
 | `proportional_vel_max` | int | 0 | 0–(smallest per-joint `max_velocity_steps` among servo-mode joints) | **SyncWrite only.** Velocity (steps/s) assigned to the servo joint with the largest \|target_position − current_position\| delta. All others are scaled proportionally so every joint arrives at its target at the same time. Set to `0` to disable (falls back to per-joint commanded velocity, or raw 0 = hardware max speed if the interface is not declared). Has no effect when `use_sync_write=false`. |
@@ -253,9 +266,14 @@ Configure these per `<joint>` in your URDF:
 | --- | --- | --- | --- | --- |
 | `motor_id` | int | *required* | 1-253 | Motor ID on serial bus |
 | `operating_mode` | int | 1 | 0, 1, 2 | 0=Position, 1=Velocity, 2=PWM |
-| `min_position` | double | 0.0 | any | Min position limit (radians, Mode 0 only) |
-| `max_position` | double | 6.283 | any | Max position limit (radians, Mode 0 only) |
+| `min_position` | double | 0.0 | any | Min position limit (radians, Mode 0 only). Also written to the servo's own angle-limit registers, see below. |
+| `max_position` | double | 6.283 | any | Max position limit (radians, Mode 0 only). Also written to the servo's own angle-limit registers, see below. |
+
+**Servo angle limits.** In `on_configure()`, each Mode 0 joint that is not read-only and has position limits gets those limits written into the servo's min/max angle-limit registers (addrs 9 and 11), so the servo itself enforces them. Positive radians are fewer steps, so `max_position` becomes the servo's *minimum* (`radians_to_raw_position` with the joint's `position_center_steps`, clamped to 0–4095). The registers are read first and written only when they differ, so a normal start does no EEPROM writes, and the log shows the old and new values when it does. This overrides limits left in EEPROM by another tool, such as a LeRobot calibration: a stale minimum otherwise stops a joint short of its URDF range with no error, because the servo refuses the move. A range that leaves no servo range (`min` ≥ `max` in steps) fails `on_configure()`. After `/one_key_calibration` recenters a servo, restart the hardware interface so the limits are rewritten in the new frame.
+
+**Initial position.** A position command defaults to 0.0 rad (`cmd_default()`), and `write()` sends it as a target until a controller writes its own, so activating the interface sends every joint to zero. `initial_position` replaces that default for Mode 0 joints: it only seeds the command when the handles are first bound, and writes nothing to EEPROM. It is validated in `on_init()` (finite, and inside `min_position`/`max_position` when those are set; an out-of-range or non-numeric value fails init), and ignored with a warning in Modes 1 and 2. In mock mode the simulated joint's state also starts there, when `reset_states_on_activate` is true, instead of at zero. `hold_position_on_activate` seeds the command from the motor's real position after this, so on real hardware it wins when both are set. **Untested on hardware:** the mock path is covered by tests and a live mock run, but how the real arm behaves when a controller activates right after (for example one that holds the measured position) has not been checked yet.
 | `position_center_steps` | int | 4095 | 0–4095 | Raw encoder step mapped to 0 rad (Mode 0 only). Default gives [0, 2π) range; set to 2048 for approximately [−π, +π] range. |
+| `initial_position` | double | *(omit → 0.0)* | finite; within `min_position`..`max_position` when either is set | Initial position command in radians (Mode 0 only; ignored with a warning in Modes 1 and 2). Position commands otherwise start at 0.0, so activation sends every joint to zero until a controller writes its own command; this sends the joint here instead. In mock mode the simulated joint also starts here. `hold_position_on_activate` takes precedence on real hardware. |
 | `max_velocity_steps` | int | 3400 | > 0 | Motor's maximum velocity in steps/s, model-dependent (Modes 0 and 1). Set per joint so different STS models can share a bus (STS3215: 3400, STS3032: 2900). Also sets the default for `max_velocity` below. |
 | `max_velocity` | double | derived from `max_velocity_steps` | > 0.0 | Max velocity limit (rad/s, Modes 0 and 1) |
 | `max_effort` | double | 1.0 | (0.0, 1.0] | Maximum allowed effort command (Mode 2 only). Limits command range without scaling. |
@@ -265,16 +283,17 @@ Configure these per `<joint>` in your URDF:
 | `protection_current` | int | *(omit)* | 0–65535 | Hardware current cutoff written to EEPROM (6.5 mA/unit; e.g. 462 ≈ 3.0 A). When exceeded, the servo firmware itself cuts torque, independently of ROS. All modes, addr 28/29 (uint16). Omit to preserve existing EEPROM value. |
 | `overload_torque` | int | *(omit)* | 0–254 | Load percentage threshold that triggers overload protection, written to EEPROM. All modes, addr 36. Omit to preserve existing EEPROM value. |
 | `return_delay` | int | *(omit)* | 0–254 | Servo response delay written to EEPROM (2 µs/unit). All modes, addr 7. Omit to preserve existing EEPROM value. |
+| `deadband` | int | *(omit)* | 0–255 | Position insensitive-area written to EEPROM (Mode 0 only; ignored with a warning in Modes 1 and 2). Written to both addr 26 (CW_DEAD) and addr 27 (CCW_DEAD). Omit to preserve existing EEPROM value. |
 | `internal_max_vel` | int | *(omit)* | 0–254 | Internal velocity cap register written to EEPROM. Firmware-dependent on STS models. Addr 84. Omit to preserve existing EEPROM value. |
 | `internal_max_acc` | int | *(omit)* | 0–254 | Internal acceleration cap register written to EEPROM. Firmware-dependent on STS models. Addr 85. Omit to preserve existing EEPROM value. |
 | `internal_acc_coeff` | int | *(omit)* | 0–254 | Internal acceleration-profile coefficient written to EEPROM. Firmware-dependent on STS models. Addr 86. Omit to preserve existing EEPROM value. |
 | `internal_control_period` | int | *(omit)* | 1–254 | Internal control-loop period register written to EEPROM. Firmware-dependent on STS models. Addr 81. Omit to preserve existing EEPROM value. |
 
-**Notes on EEPROM parameters (`p/d/i_coefficient`, `protection_current`, `overload_torque`, `return_delay`, `internal_max_vel`, `internal_max_acc`, `internal_acc_coeff`, `internal_control_period`):**
+**Notes on EEPROM parameters (`p/d/i_coefficient`, `protection_current`, `overload_torque`, `return_delay`, `deadband`, `internal_max_vel`, `internal_max_acc`, `internal_acc_coeff`, `internal_control_period`):**
 
 - All listed parameters are optional. Omitting a parameter leaves the servo's existing EEPROM value unchanged — there is no software default that gets written.
-- Each EEPROM write requires an unlock/lock cycle (`unLockEeprom` → write → `LockEeprom`). PID and protection writes happen in two separate passes in `on_configure()`, once per motor that has any of those parameters set.
-- PID coefficients are filtered by mode at `on_init()` time: `d_coefficient` is only stored for Mode 0 joints, and no PID coefficients are stored for Mode 2 joints, so `on_configure()` does not need mode checks.
+- Each EEPROM write requires an unlock/lock cycle (`unLockEeprom` → write → `LockEeprom`). All of a motor's settings are written in a single pass in `on_configure()`, once per motor that has any of them set, in the order P, D, I, `protection_current`, `overload_torque`, `return_delay`, `deadband`, then the `internal_*` registers.
+- PID coefficients are filtered by mode at `on_init()` time: `d_coefficient` and `deadband` are only stored for Mode 0 joints, and no PID coefficients are stored for Mode 2 joints (these are ignored with a warning), so `on_configure()` does not need mode checks. The parameter names, ranges and applicable modes are defined once, in `eeprom_specs()` in `sts_hardware_interface.cpp`.
 - `protection_current` uses `writeWord` (two bytes at addrs 28/29 atomically); all other EEPROM params use `writeByte`.
 
 ---
@@ -306,7 +325,7 @@ Configure these per `<joint>` in your URDF:
 - **Best for:** Single motor setups, debugging communication failures
 
 **Proportional Acceleration (SyncWriteSpe path only):**
-When `use_sync_write: true` and multiple velocity-mode motors are active, the hardware interface uses per-wheel ACC scaling to keep all wheels in sync during velocity transitions. Each cycle it computes `delta_i = |target_velocity_i - current_velocity_i|` — where `target_velocity` is the limit-clamped value actually written to the servo, read from `hw_state_velocity_[idx]` populated by the preceding `read()` — and assigns ACC proportionally to the maximum delta across all wheels:
+When `use_sync_write: true` and multiple velocity-mode motors are active, the hardware interface uses per-wheel ACC scaling to keep all wheels in sync during velocity transitions. Each cycle it computes `delta_i = |target_velocity_i - current_velocity_i|` — where `target_velocity` is the limit-clamped value actually written to the servo, read from the joint's velocity state (`ST_VELOCITY`) populated by the preceding `read()` — and assigns ACC proportionally to the maximum delta across all wheels:
 
 ```
 delta_i  = |target_velocity_i - current_velocity_i|   (rad/s, clamped target)
@@ -354,6 +373,24 @@ Service introspection is enabled on `/emergency_stop`. Full request and response
 ```bash
 ros2 topic echo /emergency_stop/_service_event
 ```
+
+```mermaid
+stateDiagram-v2
+    [*] --> Running
+    Running --> Stopped: /emergency_stop data true
+    Stopped --> Running: /emergency_stop data false
+    note right of Stopped
+        on activate (next write cycle):
+        broadcast velocity-zero to ID 254 with acceleration 254,
+        disable torque on every joint, skip all further commands
+    end note
+    note left of Running
+        on release: re-enable torque on commanded joints only.
+        If any re-enable fails, stay stopped.
+    end note
+```
+
+This is the real-hardware path; in mock mode the write cycle clears every command to zero while the stop is active (see below).
 
 **Implementation:**
 The hardware interface creates a ROS 2 node and service server during `on_configure()`. The service callback directly sets an internal emergency stop flag, which is processed in the `write()` cycle. The node is spun in every `read()` cycle using `spin_some()` to process incoming service calls. Using a service rather than a topic provides delivery confirmation — the caller receives an explicit acknowledgment that the command was received.
@@ -406,13 +443,30 @@ The hardware interface automatically recovers from communication failures:
 4. Reinitialize each motor with configured operating mode
 5. Re-enable torque on commanded joints (readonly joints remain torque-disabled)
 
+```mermaid
+flowchart TD
+    A["read or write error on a motor"] --> B["error counter + 1"]
+    B --> C{"5 consecutive errors?"}
+    C -- no --> D["tolerate: keep last state, carry on"]
+    C -- yes --> E["close and reopen the serial port"]
+    E -- fails --> F["return ERROR"]
+    E --> G["ping every motor<br/>(recovery_ping_retry_attempts, recovery_ping_retry_delay_ms)"]
+    G -- "a motor never answers" --> F
+    G --> H["InitMotor with its operating mode<br/>(torque on for commanded joints, off for read-only)"]
+    H -- fails --> F
+    H --> I["counter reset to 0, resume"]
+    F --> J["on_error: stop every motor and disable torque"]
+```
+
+Read and write errors are counted separately, and a successful read resets the read counter. A motor skipped because `read_cycle_budget_ms` ran out is not counted as an error.
+
 **Recovery Failure:**
 - If recovery fails, hardware interface transitions to ERROR state
 - Manual intervention required (restart controller_manager or hardware interface)
 
 ### Motor Diagnostics
 
-The `motor_diagnostics_node` provides real-time health monitoring for all motors managed by the hardware interface. It subscribes to `/dynamic_joint_states` and publishes aggregated diagnostic status to the standard `/diagnostics` topic, enabling integration with ROS 2 diagnostic tools and dashboards.
+The `motor_diagnostics_node` provides real-time health monitoring for all motors managed by the hardware interface. It subscribes to `/state_interfaces_broadcaster/{names,values}` and publishes aggregated diagnostic status to the standard `/diagnostics` topic, enabling integration with ROS 2 diagnostic tools and dashboards.
 
 **Features:**
 - Monitors voltage, temperature, current, motion status, and effort for each joint
@@ -423,7 +477,7 @@ The `motor_diagnostics_node` provides real-time health monitoring for all motors
 - Compatible with rqt_robot_monitor and other ROS 2 diagnostic consumers
 
 **Architecture:**
-- **Input:** `control_msgs/DynamicJointState` from `/dynamic_joint_states` (joint_state_broadcaster)
+- **Input:** `control_msgs/Keys` and `control_msgs/Float64Values` from `/state_interfaces_broadcaster/{names,values}` (state_interfaces_broadcaster)
 - **Output:** `diagnostic_msgs/DiagnosticArray` on `/diagnostics`
 - **Config:** YAML file for thresholds and warning levels (see `config/motor_diagnostics_config.yaml`)
 
@@ -503,6 +557,7 @@ The position conversion uses a configurable center parameter — the raw encoder
 - **Motor units:** 0-4095 steps (12-bit resolution)
 - **ROS 2 units:** Depends on `position_center_steps`: default (4095) gives [0, 2π), center=2048 gives approximately [−π, +π]
 - **Conversion:** `radians = (center - steps) × (2π / 4096)` — includes REP-103 direction inversion; `center` defaults to 4095 (configurable per joint via `position_center_steps`)
+- **Multi-turn position (Mode 1 only):** `PRESENT_POSITION` is single-turn (0..4095), so a continuously spinning velocity-mode joint, such as a wheel, would report a position that jumps by 2π once per revolution; `diff_drive_controller` with `open_loop: false` differences position every cycle, so each jump becomes a huge fake velocity. For Mode 1 joints `read()` therefore reports an accumulated position: the wrap-safe delta between consecutive single-turn readings (`conversions::shortest_angle_delta`) is summed per joint. It assumes less than half a turn between two `read()` calls, far from the limit at realistic wheel speeds (4.6 rad/s at 100 Hz is about 0.046 rad per cycle). The raw-angle reference is reseeded on every activation and after `/one_key_calibration` (which recenters the encoder), and the accumulated position restarts from zero on activation when `reset_states_on_activate` is true. The accumulator is exempt from the `min_position`/`max_position` clamp, which would otherwise pin it at the limit for good. Mode 0 and Mode 2 joints are unchanged. Not covered: a read that succeeds but carries a corrupted payload adds a bad delta to the total permanently; a plausibility check against the commanded velocity could catch that.
 - **Note:** Commands outside the encoder range are clamped to [0, 4095] steps (not wrapped). A center of 2048 produces a slight asymmetry: the range is approximately (not exactly) [−π, +π] because 4096 steps cover exactly 2π but the encoder has only 4096 discrete positions (0–4095), leaving one encoder step of asymmetry at the ±π boundary.
 
 ### Velocity Conversion
@@ -550,6 +605,8 @@ This hardware interface is compatible with any ros2_control controller that uses
 | `MecanumDriveController` | mecanum_drive_controller | Mecanum wheel robots | Mode 1 |
 | `OmniDriveController` | admittance_controller | Omni-directional robots | Mode 1 |
 | `ForwardCommandController` | forward_command_controller | Direct control, testing | All modes |
+
+**Lyrical:** the `velocity_controllers` and `effort_controllers` packages are not used on Lyrical; use `ForwardCommandController` for Modes 1 and 2 there (see the `*_lyrical.yaml` configs).
 
 **Note:** This interface is also compatible with custom controllers that follow the ros2_control standards.
 
@@ -618,7 +675,7 @@ test/
 
 **Separation of concerns:**
 
-- **C++ unit tests** (`ament_add_gtest`) are compiled and run as standalone executables. They exercise pure logic without starting any ROS 2 nodes or the hardware interface plugin.
+- **C++ unit tests** (`ament_add_gtest`) are compiled and run as standalone executables, without `controller_manager`. `test_conversions.cpp` is pure logic with no ROS dependency; `test_hardware_interface.cpp` drives `STSHardwareInterface` directly in mock mode (lifecycle, services, read/write) with a small client node.
 - **Launch tests** (`add_launch_test`) spin up the real `controller_manager` node in mock mode and validate the live system against expected ROS 2 topic and service behavior.
 
 ---
@@ -643,7 +700,7 @@ test/
 
 ### Unit Tests: `test_hardware_interface.cpp`
 
-**95 tests** exercising the full `STSHardwareInterface` in mock mode, covering every branch of the lifecycle.
+**113 tests** exercising the full `STSHardwareInterface` in mock mode, covering every branch of the lifecycle.
 
 **Parameter validation (`on_init`):**
 
@@ -720,12 +777,12 @@ Spins up the `single_motor_velocity` example launch configuration in mock mode a
 | `test_controller_manager_available` | `/controller_manager/list_controllers` service is reachable |
 | `test_velocity_controller_active` | `velocity_controller` reaches `active` state (polled up to 30 s) |
 | `test_emergency_stop_service_available` | `/emergency_stop` service is reachable |
-| `test_emergency_stop_introspection_topic` | `/emergency_stop/_service_event` topic receives an event after a service call (skipped if `ServiceEvent` unavailable in this ROS 2 build) |
+| `test_emergency_stop_introspection_topic` | `/emergency_stop/_service_event` topic receives a `std_srvs/srv/SetBool_Event` after a service call |
 
 **Notable implementation details:**
 
 - `test_velocity_controller_active` uses a **polling loop** (100 ms intervals, 30 s deadline) rather than a fixed sleep, making it robust to system load variation.
-- `test_emergency_stop_introspection_topic` triggers a service call to generate an introspection event, then waits for the `/_service_event` topic to respond. It wraps the `ServiceEvent` import in a `try/except` and calls `self.skipTest()` if the message type is not available in the installed ROS 2 distribution, preventing an import error from failing the entire test suite.
+- `test_emergency_stop_introspection_topic` triggers a service call to generate an introspection event, then waits for the `/_service_event` topic to respond. Introspection events are published with a per-service message type (`<Service>_Event`, here `SetBool_Event`); there is no generic `ServiceEvent` message. The test releases the emergency stop afterwards so it cannot affect later tests.
 
 ---
 
@@ -758,7 +815,7 @@ Spins up the `mixed_mode` example in mock mode (six motors: two position, two ve
 | `test_all_three_controllers_active` | `arm_controller`, `wheel_controller`, and `gripper_controller` all reach `active` state |
 | `test_joint_state_broadcaster_active` | `joint_state_broadcaster` is `active` |
 | `test_emergency_stop_service_available` | `/emergency_stop` service is reachable in mixed-mode configuration |
-| `test_dynamic_joint_states_published` | `/dynamic_joint_states` publishes `control_msgs/DynamicJointState` messages |
+| `test_state_interfaces_published` | `/state_interfaces_broadcaster/values` publishes `control_msgs/Float64Values` messages |
 
 ---
 
@@ -777,9 +834,9 @@ Spins up the `motor_diagnostics` and `single_motor_velocity` launch files togeth
 
 **Notable implementation details:**
 
-- Each fault test subscribes to `/diagnostics` and publishes injected `DynamicJointState` values in a loop, spinning concurrently until a matching diagnostic level + keyword is received. This avoids races with the hardware interface's continuous nominal data stream.
+- Each fault test subscribes to `/diagnostics` and publishes injected `Float64Values` (plus matching `Keys`) in a loop, spinning concurrently until a matching diagnostic level + keyword is received. This avoids races with the hardware interface's continuous nominal data stream.
 - Thresholds used in assertions match those in `config/motor_diagnostics_config.yaml`.
-- `test_diagnostics_ok_status` waits specifically for an `OK`-level message rather than trusting the first one that arrives: `motor_diagnostics_node` is stateless (each `/diagnostics` message reflects only the `/dynamic_joint_states` message that produced it), but all test methods share one running node stack, and `unittest` runs them in alphabetical order — so a fault-injecting test (e.g. `test_diagnostics_error_temperature`) can still have messages in flight right as this test starts.
+- `test_diagnostics_ok_status` waits specifically for an `OK`-level message rather than trusting the first one that arrives: `motor_diagnostics_node` is stateless (each `/diagnostics` message reflects only the `/state_interfaces_broadcaster/values` message that produced it), but all test methods share one running node stack, and `unittest` runs them in alphabetical order — so a fault-injecting test (e.g. `test_diagnostics_error_temperature`) can still have messages in flight right as this test starts.
 
 ---
 
@@ -806,7 +863,7 @@ colcon test --packages-select sts_hardware_interface \
 
 **Prerequisites:**
 - No hardware required — all tests use mock mode
-- No active Zenoh router or other conflicting ROS 2 nodes in the same namespace during launch tests
+- Launch tests must not share a ROS domain with another running session: they start their own `controller_manager`, so a live one on the same `ROS_DOMAIN_ID` makes them fail and can disturb that session. Use a free domain, e.g. `env ROS_DOMAIN_ID=87 colcon test ...`; a running Zenoh router is fine.
 - `colcon build` must complete successfully before running tests
 
 ---

@@ -217,7 +217,7 @@ hardware_interface::HardwareInfo make_two_motor_info()
 }
 
 /// Build info for a joint with no command interfaces at all — this makes it
-/// readonly per on_init's `is_readonly_[i] = joint.command_interfaces.empty()`.
+/// readonly per on_init's `joints_[i].readonly = joint.command_interfaces.empty()`.
 hardware_interface::HardwareInfo make_readonly_joint_info()
 {
   hardware_interface::HardwareInfo info{};
@@ -476,6 +476,83 @@ TEST(HardwareInterfaceInitTest, PositionCenterStepsIgnoredInNonServoModes) {
   sts_hardware_interface::STSHardwareInterface hw2;
   auto info2 = make_valid_effort_motor_info();
   info2.joints[0].parameters["position_center_steps"] = "2048";
+  EXPECT_EQ(init_hw(hw2, info2), CallbackReturn::SUCCESS);
+}
+
+// ---- on_init: initial_position validation ----
+
+/** @brief a finite value inside the limits succeeds in position mode, including exactly on a limit */
+TEST(HardwareInterfaceInitTest, InitialPositionValidValues) {
+  sts_hardware_interface::STSHardwareInterface hw1;
+  auto info1 = make_valid_position_motor_info();
+  info1.joints[0].parameters["initial_position"] = "0.5";
+  EXPECT_EQ(init_hw(hw1, info1), CallbackReturn::SUCCESS);
+
+  sts_hardware_interface::STSHardwareInterface hw2;
+  auto info2 = make_valid_position_motor_info();
+  info2.joints[0].parameters["min_position"] = "-1.0";
+  info2.joints[0].parameters["max_position"] = "1.0";
+  info2.joints[0].parameters["initial_position"] = "1.0";
+  EXPECT_EQ(init_hw(hw2, info2), CallbackReturn::SUCCESS);
+}
+
+/** @brief non-numeric, non-finite and out-of-limits values fail */
+TEST(HardwareInterfaceInitTest, InitialPositionInvalidValues) {
+  for (const char * bad : {"abc", "nan", "inf"}) {
+    sts_hardware_interface::STSHardwareInterface hw;
+    auto info = make_valid_position_motor_info();
+    info.joints[0].parameters["initial_position"] = bad;
+    EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR) << "initial_position=" << bad;
+  }
+
+  // outside min_position/max_position, on either side
+  for (const char * outside : {"1.5", "-1.5"}) {
+    sts_hardware_interface::STSHardwareInterface hw;
+    auto info = make_valid_position_motor_info();
+    info.joints[0].parameters["min_position"] = "-1.0";
+    info.joints[0].parameters["max_position"] = "1.0";
+    info.joints[0].parameters["initial_position"] = outside;
+    EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR) << "initial_position=" << outside;
+  }
+}
+
+/** @brief without min_position/max_position there is no range to check, so any finite value is accepted */
+TEST(HardwareInterfaceInitTest, InitialPositionUncheckedWithoutLimits) {
+  sts_hardware_interface::STSHardwareInterface hw;
+  auto info = make_valid_position_motor_info();
+  info.joints[0].parameters.erase("min_position");
+  info.joints[0].parameters.erase("max_position");
+  info.joints[0].parameters["initial_position"] = "100.0";
+  EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
+}
+
+/** @brief with only one limit set, the other keeps its default (min 0.0, max 2π) and the check uses it */
+TEST(HardwareInterfaceInitTest, InitialPositionCheckedAgainstDefaultOfTheOtherLimit) {
+  sts_hardware_interface::STSHardwareInterface hw1;
+  auto info1 = make_valid_position_motor_info();
+  info1.joints[0].parameters.erase("min_position");
+  info1.joints[0].parameters["max_position"] = "1.0";
+  info1.joints[0].parameters["initial_position"] = "-0.5";  // below the default min of 0.0
+  EXPECT_EQ(init_hw(hw1, info1), CallbackReturn::ERROR);
+
+  sts_hardware_interface::STSHardwareInterface hw2;
+  auto info2 = make_valid_position_motor_info();
+  info2.joints[0].parameters.erase("min_position");
+  info2.joints[0].parameters["max_position"] = "1.0";
+  info2.joints[0].parameters["initial_position"] = "0.5";
+  EXPECT_EQ(init_hw(hw2, info2), CallbackReturn::SUCCESS);
+}
+
+/** @brief velocity (1) and PWM (2) modes ignore it with a warning, even a bad value */
+TEST(HardwareInterfaceInitTest, InitialPositionIgnoredInNonServoModes) {
+  sts_hardware_interface::STSHardwareInterface hw1;
+  auto info1 = make_valid_single_motor_info("/dev/ttyACM0", "1", "1");
+  info1.joints[0].parameters["initial_position"] = "0.5";
+  EXPECT_EQ(init_hw(hw1, info1), CallbackReturn::SUCCESS);
+
+  sts_hardware_interface::STSHardwareInterface hw2;
+  auto info2 = make_valid_effort_motor_info();
+  info2.joints[0].parameters["initial_position"] = "abc";
   EXPECT_EQ(init_hw(hw2, info2), CallbackReturn::SUCCESS);
 }
 
@@ -1025,7 +1102,7 @@ TEST_F(HardwareInterfaceEmergencyStopTest, EmergencyStopClearsMotionState) {
   rclcpp::Time t(0, 0, RCL_ROS_TIME);
   rclcpp::Duration d(0, 0);
   hw_->write(t, d);   // activates stop → clears velocity command
-  hw_->read(t, d);    // hw_state_velocity_ = hw_cmd_velocity_ = 0 → is_moving = 0
+  hw_->read(t, d);    // velocity state and command are both 0 → is_moving = 0
 
   double vel_val = 999.0, is_moving_val = -1.0;
   (void)vel_cmd->get_value(vel_val, true);
@@ -1226,7 +1303,7 @@ TEST(HardwareInterfaceInitTest, InvalidJointParameterStringReturnsError) {
   EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR);
 }
 
-/** @brief max_velocity > 0 → sets has_velocity_limits_[i] = true, returns SUCCESS */
+/** @brief max_velocity > 0 → sets joints_[i].has_velocity_limits = true, returns SUCCESS */
 TEST(HardwareInterfaceInitTest, ValidMaxVelocitySetsLimitSucceeds) {
   sts_hardware_interface::STSHardwareInterface hw;
   auto info = make_valid_single_motor_info();
@@ -1234,7 +1311,7 @@ TEST(HardwareInterfaceInitTest, ValidMaxVelocitySetsLimitSucceeds) {
   EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
 }
 
-/** @brief max_effort in (0, 1] → sets has_effort_limits_[i] = true, returns SUCCESS */
+/** @brief max_effort in (0, 1] → sets joints_[i].has_effort_limits = true, returns SUCCESS */
 TEST(HardwareInterfaceInitTest, ValidMaxEffortSetsLimitSucceeds) {
   sts_hardware_interface::STSHardwareInterface hw;
   auto info = make_valid_effort_motor_info();

@@ -57,6 +57,82 @@ TEST(ConversionsTest, RadiansToRawPosition_StaysInRange) {
   }
 }
 
+// ---- position_limits_to_raw ----
+
+/** @brief The joint's upper limit becomes the servo's minimum: positive radians are fewer steps */
+TEST(ConversionsTest, PositionLimitsToRaw_UpperLimitIsServoMinimum) {
+  // SO101 wrist_flex +-1.65806 rad about center 2048, the case that stalled at +0.03 rad when a
+  // stale servo minimum of 2027 steps was left in EEPROM.
+  const auto [lo, hi] = position_limits_to_raw(-1.65806, 1.65806, 2048);
+  EXPECT_EQ(lo, 967);
+  EXPECT_EQ(hi, 3129);
+  EXPECT_LT(lo, hi);
+}
+
+/** @brief An asymmetric range (SO101 gripper) maps each end to the matching servo register */
+TEST(ConversionsTest, PositionLimitsToRaw_AsymmetricRange) {
+  const auto [lo, hi] = position_limits_to_raw(-1.74533, 0.174533, 2048);
+  EXPECT_EQ(lo, 1934);
+  EXPECT_EQ(hi, 3186);
+}
+
+/** @brief Round trip: the limit registers read back as the joint range, to within one step */
+TEST(ConversionsTest, PositionLimitsToRaw_RoundTrip) {
+  const auto [lo, hi] = position_limits_to_raw(-1.0, 0.5, 2048);
+  EXPECT_NEAR(raw_position_to_radians(hi, 2048), -1.0, STEPS_TO_RAD);
+  EXPECT_NEAR(raw_position_to_radians(lo, 2048), 0.5, STEPS_TO_RAD);
+}
+
+/** @brief A range wider than the encoder clamps to the full [0, 4095] */
+TEST(ConversionsTest, PositionLimitsToRaw_ClampsToEncoderRange) {
+  const auto [lo, hi] = position_limits_to_raw(-10.0, 10.0, 2048);
+  EXPECT_EQ(lo, 0);
+  EXPECT_EQ(hi, 4095);
+}
+
+// ---- shortest_angle_delta ----
+
+/** @brief readings within the same turn give the plain difference */
+TEST(ConversionsTest, ShortestAngleDelta_NoWrap) {
+  EXPECT_NEAR(shortest_angle_delta(1.0, 1.5), 0.5, 1e-12);
+  EXPECT_NEAR(shortest_angle_delta(1.5, 1.0), -0.5, 1e-12);
+  EXPECT_DOUBLE_EQ(shortest_angle_delta(2.0, 2.0), 0.0);
+}
+
+/** @brief crossing the 0/2π seam takes the short way round, in both directions */
+TEST(ConversionsTest, ShortestAngleDelta_WrapsAcrossTheSeam) {
+  const double across = 0.1 + 2.0 * M_PI - 6.2;  // 6.2 -> 0.1 is a small step forward, not -6.1
+  EXPECT_NEAR(shortest_angle_delta(6.2, 0.1), across, 1e-12);
+  EXPECT_NEAR(shortest_angle_delta(0.1, 6.2), -across, 1e-12);
+}
+
+/** @brief the result never exceeds half a turn */
+TEST(ConversionsTest, ShortestAngleDelta_StaysWithinHalfATurn) {
+  for (double a = 0.0; a < 2.0 * M_PI; a += 0.37) {
+    for (double b = 0.0; b < 2.0 * M_PI; b += 0.41) {
+      EXPECT_LE(std::fabs(shortest_angle_delta(a, b)), M_PI + 1e-12) << a << " -> " << b;
+    }
+  }
+}
+
+/** @brief summed over single-turn readings it recovers the true multi-turn position, which is
+ *  what a spinning wheel's odometry needs (0.046 rad per step is 4.6 rad/s at 100 Hz) */
+TEST(ConversionsTest, ShortestAngleDelta_AccumulatesToMultiTurnPosition) {
+  const double two_pi = 2.0 * M_PI;
+  for (double step : {0.046, -0.046, 1.0, -1.0}) {
+    double true_position = 0.0;
+    double raw = 1.0;  // the single-turn angle the wheel starts at
+    double unwrapped = 0.0;
+    for (int i = 0; i < 2000; ++i) {  // hundreds of revolutions at the larger steps
+      true_position += step;
+      const double new_raw = std::fmod(std::fmod(1.0 + true_position, two_pi) + two_pi, two_pi);
+      unwrapped += shortest_angle_delta(raw, new_raw);
+      raw = new_raw;
+    }
+    EXPECT_NEAR(unwrapped, true_position, 1e-6) << "step=" << step;
+  }
+}
+
 // ---- raw_velocity_to_rad_s ----
 
 /** @brief Raw velocity to rad/s: zero */

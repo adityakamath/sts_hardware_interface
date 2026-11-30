@@ -1,44 +1,39 @@
 # STS Hardware Interface
 
 ![Project Status](https://img.shields.io/badge/Status-Active-green)
-![ROS 2](https://img.shields.io/badge/ROS%202-Kilted%20%7C%20Jazzy%20(Ubuntu%2024.04)-blue?style=flat&logo=ros&logoSize=auto)
+![ROS 2](https://img.shields.io/badge/ROS%202-Kilted%20%7C%20Jazzy-blue?style=flat&logo=ros&logoSize=auto)
 ![C++](https://img.shields.io/badge/C++-17-blue?style=flat&logo=cplusplus&logoColor=white)
 [![CI](https://github.com/adityakamath/sts_hardware_interface/actions/workflows/ci.yml/badge.svg)](https://github.com/adityakamath/sts_hardware_interface/actions/workflows/ci.yml)
-[![Ask DeepWiki (Experimental)](https://deepwiki.com/badge.svg)](https://deepwiki.com/adityakamath/sts_hardware_interface)
 ![License](https://img.shields.io/github/license/adityakamath/sts_hardware_interface?label=License)
 
 `ros2_control` `SystemInterface` for Feetech STS series servo motors (STS3215 and compatible).
 
-**✅ Status:** All three operating modes are implemented. **Modes 0 (Position) and 1 (Velocity)** have been tested and validated on physical hardware. **Mode 2 (PWM/Effort)** direction has been validated on physical hardware (a sign-inversion bug in `effort_to_raw_pwm` was found and fixed); torque-magnitude calibration is still in progress.
-
-**⚠️ One-key Calibration Status:** The `/one_key_calibration` service is newly added. Mock-mode behavior has unit test coverage, but it is **untested on physical hardware**, and neither mode has been exercised through the full launch stack.
+**Status:** Modes 0 (Position), 1 (Velocity) and 2 (PWM/Effort) are tested on physical hardware; torque-magnitude calibration is still in progress. `/one_key_calibration` is covered by mock-mode unit tests only and is untested on hardware.
 
 ## Features
 
-- **Scalable Multi-Motor Support**: Control 1 to 253 motors on a single serial bus
-- **Three Operating Modes**: Position (servo, closed-loop), Velocity (wheel, closed-loop), and PWM (effort, open-loop) control per motor
-- **Mixed-Mode Operation**: Different motors in different modes on the same serial bus
-- **REP-103 Compliance**: Automatic direction inversion for counter-clockwise positive rotation convention
-- **Multi-Motor Coordination**: Efficient SyncWrite for chains of motors
-- **Safety Features**: Broadcast emergency stop, hardware limits, automatic error recovery
-- **Full State Feedback**: Position, velocity, load, voltage, temperature, current, motion status
-- **Per-joint EEPROM Configuration**: Optional PID coefficients (Mode 0/1) and hardware protection parameters (all modes) written to servo EEPROM at startup
-- **Read-only Joints**: Joints with no `<command_interface>` entries have torque disabled and are excluded from all write loops, but still report full state feedback — enables teleoperation leader arms on the same serial bus as follower arms
-- **Mock Mode**: Hardware-free simulation for development and testing
-- **Motor Diagnostics Node**: Real-time health/stall/voltage/current/temperature monitoring for STS motors
+- **Multi-motor:** 1 to 253 motors on one serial bus, with SyncWrite for chains
+- **Three operating modes per motor:** Position, Velocity and PWM/Effort, mixable on the same bus
+- **State feedback:** position, velocity, load, voltage, temperature, current, motion status
+- **Safety:** broadcast emergency stop, hardware limits, automatic error recovery
+- **EEPROM configuration:** optional per-joint PID and protection parameters written at startup
+- **Read-only joints:** joints with no command interface have torque disabled but still report state, so a leader arm can share a bus with follower arms
+- **REP-103:** automatic direction inversion for counter-clockwise-positive rotation
+- **Mock mode:** hardware-free simulation for development and tests
+- **Motor diagnostics node:** health, stall, voltage, current and temperature monitoring
 
 ## Quick Start
 
 ```bash
 cd ~/ros2_ws/src
-git clone https://github.com/adityakamath/sts_hardware_interface.git
+git clone --recursive https://github.com/adityakamath/sts_hardware_interface.git
 cd ~/ros2_ws
 colcon build --packages-select sts_hardware_interface
 ```
 
-See the **[Quick Start guide](docs/quick-start.md)** for detailed instructions on running the example launch files and configuring your hardware.
+The [Quick Start guide](docs/quick-start.md) covers the example launch files and hardware setup.
 
-## Configuration Example
+## URDF Configuration
 
 ```xml
 <ros2_control name="sts_system" type="system">
@@ -72,7 +67,7 @@ See the **[Quick Start guide](docs/quick-start.md)** for detailed instructions o
 
 ## Emergency Stop
 
-Emergency stop functionality is available via ROS 2 service (`std_srvs/SetBool`):
+Emergency stop functionality is available via ROS 2 service (`std_srvs/SetBool`). The service names here (`emergency_stop`, `one_key_calibration`) and the diagnostics topic below are relative: with no namespace they are `/emergency_stop` etc., and under a robot namespace (e.g. `/robot1`) they become `/robot1/emergency_stop`.
 
 ```bash
 # Activate emergency stop (stops ALL motors, disables torque)
@@ -82,11 +77,11 @@ ros2 service call /emergency_stop std_srvs/srv/SetBool "{data: true}"
 ros2 service call /emergency_stop std_srvs/srv/SetBool "{data: false}"
 ```
 
-When activated, ALL motors stop immediately and torque is disabled. The service returns `success: true` and a confirmation message on both activate and release.
+Activating stops all motors immediately and disables torque.
 
 ## One-Key Midpoint Calibration
 
-One-key midpoint calibration is exposed through a custom service. It's a general hardware-maintenance utility: `CalibrationOfs` is a protocol-level servo command, independent of a joint's configured `operating_mode`, so it's available for Position, Velocity, and PWM/Effort joints alike.
+**Untested on hardware.** This service sets a servo's current position as its midpoint (`CalibrationOfs`). It is only relevant for position-mode (Mode 0) joints, since only position control uses the midpoint; the service itself does not reject other modes.
 
 - Service: `/one_key_calibration`
 - Type: `sts_hardware_interface/srv/OneKeyCalibration`
@@ -96,27 +91,25 @@ One-key midpoint calibration is exposed through a custom service. It's a general
 # Calibrate all configured joints
 ros2 service call /one_key_calibration sts_hardware_interface/srv/OneKeyCalibration "{motor_ids: []}"
 
-# Calibrate selected joints by motor ID, regardless of operating mode
+# Calibrate selected joints by motor ID (use Mode 0 joints)
 ros2 service call /one_key_calibration sts_hardware_interface/srv/OneKeyCalibration "{motor_ids: [1, 2]}"
 ```
 
 Behavior:
 
-- Empty `motor_ids` means "all joints" (any operating mode).
+- Empty `motor_ids` means "all configured joints", including any in Modes 1 and 2, where it has no useful effect. List the Mode 0 motor IDs explicitly to avoid that.
 - Torque state is preserved per motor:
   - If torque was enabled before calibration, it is disabled for calibration and restored afterwards.
   - If torque was disabled before calibration, it remains disabled.
 - Verification is always performed after each calibration write.
 - **Mock mode:** the request is accepted (not rejected) and simulates the servo's `CalibrationOfs` command — the joint's position state is set to the encoder midpoint (raw step 2048) without moving. Torque preservation and verification don't apply, since there's no real servo to query.
 
-**⚠️ Untested on hardware:** This one-key calibration flow has not yet been validated on real hardware. Mock-mode behavior is covered only by unit tests (see the **[Design documentation](docs/design.md)**) — neither mode has been exercised through the full `ros2_control` launch stack.
-
 ## Motor Diagnostics Node
 
 This package provides a real-time diagnostics node for STS motors, monitoring temperature, voltage, current, and detecting internal stalls using feedback from the hardware interface.
 
 **Features:**
-- Publishes standard ROS 2 diagnostics to `/diagnostics`
+- Publishes standard ROS 2 diagnostics to `diagnostics` (`/diagnostics` without a namespace)
 - Detects over-temperature, over-current, under/over-voltage, and stall conditions
 - Configurable thresholds via YAML
 - Can be run standalone or alongside any STS hardware interface setup
@@ -149,12 +142,14 @@ motor_diagnostics_node:
     temp_warn: 60.0                # °C - temperature warning threshold
     temp_error: 75.0               # °C - temperature error threshold
     current_max: 3.0               # A - maximum acceptable motor current
+    state_topic: state_interfaces_broadcaster  # name of the state_interfaces_broadcaster controller (relative, so it follows the namespace)
+    frame_id: base_link            # TF frame named in the diagnostics header; motor_diagnostics.launch.py sets <frame_prefix>base_link from its frame_prefix argument
 ```
 
 **Node Details:**
 - **Node name:** `motor_diagnostics_node`
-- **Subscribed topics:** `/dynamic_joint_states` (from `joint_state_broadcaster`; on Lyrical and newer the broadcaster no longer publishes it, even with `publish_dynamic_joint_states: true`, so the node receives no data there yet)
-- **Published topics:** `/diagnostics` (diagnostic_msgs/DiagnosticArray)
+- **Subscribed topics:** `state_interfaces_broadcaster/names` (control_msgs/Keys, latched) and `state_interfaces_broadcaster/values` (control_msgs/Float64Values), from the `state_interfaces_broadcaster` controller that the bundled launch files spawn. Works the same on Kilted and Lyrical; the topic prefix is the `state_topic` parameter
+- **Published topics:** `diagnostics` (diagnostic_msgs/DiagnosticArray)
 - **Parameters:** See config YAML above
 
 This node is recommended for all robots using STS motors to ensure safe operation and early detection of hardware issues.
@@ -166,6 +161,7 @@ This node is recommended for all robots using STS motors to ensure safe operatio
 | `serial_port` | string | *required* | Serial port path (e.g., `/dev/ttyACM0`) |
 | `baud_rate` | int | 1000000 | Baud rate: 9600-1000000 |
 | `communication_timeout_ms` | int | 100 | Serial timeout: 1-1000 ms |
+| `read_cycle_budget_ms` | int | 15 | Time budget for the per-cycle SyncRead replies across all motors: 1-1000 ms. Motors not reached in time keep their last state. |
 | `use_sync_write` | bool | true | Enable SyncWrite for multi-motor setups |
 | `enable_mock_mode` | bool | false | Simulation mode (no hardware) |
 | `proportional_vel_max` | int | 0 | **SyncWrite only.** Velocity value [0–smallest per-joint `max_velocity_steps` among servo-mode joints] assigned to the joint with the largest `\|target_position - current_position\|` delta. All others are scaled proportionally so every joint arrives at its target at the same time. Set to `0` to disable (falls back to per-joint commanded velocity, or raw 0 = hardware max speed if the interface is not declared). Has no effect when `use_sync_write=false`. |
@@ -181,9 +177,10 @@ This node is recommended for all robots using STS motors to ensure safe operatio
 |-----------|------|---------|-------------|
 | `motor_id` | int | *required* | Motor ID on serial bus (1-253) |
 | `operating_mode` | int | 1 | 0=Position (closed-loop), 1=Velocity (closed-loop), 2=PWM (open-loop) |
-| `min_position` | double | 0.0 | Min position limit (radians, Mode 0 only) |
-| `max_position` | double | 6.283 | Max position limit (2π radians, Mode 0 only) |
+| `min_position` | double | 0.0 | Min position limit (radians, Mode 0 only). Also written to the servo as its own limit, see below. |
+| `max_position` | double | 6.283 | Max position limit (2π radians, Mode 0 only). Also written to the servo as its own limit, see below. |
 | `position_center_steps` | int | 4095 | Raw encoder step mapped to 0 rad, 0–4095 (Mode 0 only). Default gives [0, 2π) range; set to 2048 for approximately [−π, +π] range. |
+| `initial_position` | double | *(omit → 0.0)* | Where the joint is sent at startup, in radians (Mode 0 only; ignored with a warning in Modes 1 and 2). Checked against `min_position`/`max_position` when those are set; an invalid value stops the interface from starting. Mock mode starts here too. Omit to send it to 0.0. |
 | `max_velocity_steps` | int | 3400 | Motor's max velocity in steps/s, model-dependent (Modes 0 and 1). Set per joint so different STS models can share a bus (STS3215: 3400, STS3032: 2900, STS3235: 3400). Also sets the default for `max_velocity` below. |
 | `max_velocity` | double | derived from `max_velocity_steps` | Max velocity limit (rad/s, Modes 0 and 1, optional) |
 | `max_effort` | double | 1.0 | Maximum allowed effort command ((0.0, 1.0], Mode 2 only). Safety limiter that restricts command range without scaling. |
@@ -198,6 +195,8 @@ This node is recommended for all robots using STS motors to ensure safe operatio
 | `internal_max_acc` | int | *(omit)* | Internal acceleration cap register written to EEPROM (0–254), addr 85. Firmware-dependent on STS models. Omit to preserve existing EEPROM value. |
 | `internal_acc_coeff` | int | *(omit)* | Internal acceleration-profile coefficient written to EEPROM (0–254), addr 86. Firmware-dependent on STS models. Omit to preserve existing EEPROM value. |
 | `internal_control_period` | int | *(omit)* | Internal control-loop period register written to EEPROM (1–254), addr 81. Firmware-dependent on STS models. Omit to preserve existing EEPROM value. |
+
+**Servo angle limits:** At startup, each Mode 0 joint that sets `min_position`/`max_position` also has them written to the servo as its own limits, replacing any left by another tool (for example a LeRobot calibration), which can stop a joint short of its range without any error. Restart the hardware interface after `/one_key_calibration`. Details are in [design.md](docs/design.md#configuration-parameters).
 
 **Readonly joints:** A joint with **no `<command_interface>` entries** is treated as readonly. It still requires `motor_id` and `operating_mode` (the mode register is written to EEPROM so state feedback is interpreted correctly), but torque is disabled at activation and the joint is excluded from all write loops. All 7 state interfaces are still exported and read every cycle.
 
@@ -225,7 +224,7 @@ This node is recommended for all robots using STS motors to ensure safe operatio
 
 The hardware always exports all 7 state interfaces for every joint (regardless of operating mode):
 
-- `position` - Current position (radians)
+- `position` - Current position (radians). For velocity-mode (Mode 1) joints, such as wheels, it keeps counting across revolutions instead of wrapping each turn, so odometry works
 - `velocity` - Current velocity (rad/s)
 - `effort` - Motor load percentage (-1.0 to +1.0, normalized)
 - `voltage` - Supply voltage (volts)
@@ -242,7 +241,7 @@ The hardware always exports all 7 state interfaces for every joint (regardless o
 
 ## Dependencies
 
-- **[ROS 2](https://docs.ros.org/en/kilted/)**: CI-tested on Kilted and Jazzy
+- **[ROS 2](https://docs.ros.org/en/kilted/)**: CI-tested on Lyrical, Kilted and Jazzy
 - **[ros2_control](https://control.ros.org/)** and **[ros2_controllers](https://control.ros.org/)**
 - **[SCServo_Linux](https://github.com/adityakamath/SCServo_Linux)** — vendored in `include/SCServo_STS`, trimmed to STS/SMS-series support only. See the [upstream README](https://github.com/adityakamath/SCServo_Linux/blob/main/README.md) and [docs](https://github.com/adityakamath/SCServo_Linux/tree/main/docs) for the full multi-protocol SDK documentation.
 

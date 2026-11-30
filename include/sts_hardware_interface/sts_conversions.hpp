@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <string>
+#include <utility>
 
 namespace sts_hardware_interface
 {
@@ -54,6 +55,37 @@ inline int radians_to_raw_position(double position_rad, int center = STS_DEFAULT
 {
   double steps = std::round(static_cast<double>(center) - position_rad * RAD_TO_STEPS);
   return static_cast<int>(std::clamp(steps, 0.0, static_cast<double>(STS_MAX_POSITION)));
+}
+
+/**
+ * @brief Servo angle-limit registers (raw steps) for a joint range in radians.
+ *
+ * Positive radians are fewer steps (REP-103 inversion), so the joint's upper limit becomes the
+ * servo's minimum and its lower limit the maximum. Returns {min_steps, max_steps}, clamped to
+ * [0, 4095] like radians_to_raw_position().
+ */
+inline std::pair<int, int> position_limits_to_raw(
+  double min_rad, double max_rad, int center = STS_DEFAULT_CENTER)
+{
+  return {radians_to_raw_position(max_rad, center), radians_to_raw_position(min_rad, center)};
+}
+
+/**
+ * @brief Shortest signed angle (rad) from `previous` to `current`, wrapped into [-π, π].
+ *
+ * Position feedback is single-turn and repeats every revolution; summing this delta over
+ * consecutive readings gives a multi-turn position. Assumes less than half a turn between two
+ * readings, otherwise a real rotation aliases to the short way round.
+ */
+inline double shortest_angle_delta(double previous, double current)
+{
+  double delta = current - previous;
+  if (delta > M_PI) {
+    delta -= 2.0 * M_PI;
+  } else if (delta < -M_PI) {
+    delta += 2.0 * M_PI;
+  }
+  return delta;
 }
 
 /**

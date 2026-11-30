@@ -495,6 +495,26 @@ int SMS_STS::ReadProtectionCurrent(u8 ID)
 	return readWordRegister(*this, ID, SMS_STS_PROTECTION_CURRENT_L);
 }
 
+int SMS_STS::WriteMinAngleLimit(u8 ID, u16 value)
+{
+	return writeLockedWord(*this, ID, SMS_STS_MIN_ANGLE_LIMIT_L, value);
+}
+
+int SMS_STS::ReadMinAngleLimit(u8 ID)
+{
+	return readWordRegister(*this, ID, SMS_STS_MIN_ANGLE_LIMIT_L);
+}
+
+int SMS_STS::WriteMaxAngleLimit(u8 ID, u16 value)
+{
+	return writeLockedWord(*this, ID, SMS_STS_MAX_ANGLE_LIMIT_L, value);
+}
+
+int SMS_STS::ReadMaxAngleLimit(u8 ID)
+{
+	return readWordRegister(*this, ID, SMS_STS_MAX_ANGLE_LIMIT_L);
+}
+
 int SMS_STS::WriteOverloadTorque(u8 ID, u8 value)
 {
 	return writeLockedByte(*this, ID, SMS_STS_OVERLOAD_TORQUE, value);
