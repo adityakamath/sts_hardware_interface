@@ -582,7 +582,7 @@ hardware_interface::CallbackReturn STSHardwareInterface::on_init(
   }
 
   // Initialize error tracking
-  consecutive_failed_read_cycles_ = 0;
+  consecutive_read_errors_ = 0;
   consecutive_write_errors_ = 0;
 
   const size_t readonly_count = std::count_if(joints_.begin(), joints_.end(),
@@ -617,14 +617,6 @@ hardware_interface::CallbackReturn STSHardwareInterface::on_configure(
     configure_ping_retry_delay_ms_ = node_->get_parameter("configure_ping_retry_delay_ms").as_int();
     recovery_ping_retry_attempts_ = node_->get_parameter("recovery_ping_retry_attempts").as_int();
     recovery_ping_retry_delay_ms_ = node_->get_parameter("recovery_ping_retry_delay_ms").as_int();
-
-    // Communication-loss handling (see the members in the header).
-    node_->declare_parameter<int>("recovery_min_silence_ms", recovery_min_silence_ms_);
-    node_->declare_parameter<int>("reconnect_timeout_ms", reconnect_timeout_ms_);
-    node_->declare_parameter<int>("reconnect_retry_interval_ms", reconnect_retry_interval_ms_);
-    recovery_min_silence_ms_ = node_->get_parameter("recovery_min_silence_ms").as_int();
-    reconnect_timeout_ms_ = node_->get_parameter("reconnect_timeout_ms").as_int();
-    reconnect_retry_interval_ms_ = node_->get_parameter("reconnect_retry_interval_ms").as_int();
   }
 
   // Create emergency stop service server (both mock and real hardware)
@@ -1019,29 +1011,9 @@ hardware_interface::return_type STSHardwareInterface::read(
   // actually keeps this inside its real-time budget when motors don't respond - SyncRead
   // alone only helps in the healthy case; a single unresponsive motor can still block for
   // up to communication_timeout_ms_ on its own, and those stack per motor within one cycle.
-  if (reconnecting_) {
-    return reconnect_step();  // serial is down: keep the last states, retry on an interval
-  }
-
-  // syncReadPacketTx() sends the request and then blocks until every reply has arrived or the
-  // serial timeout passes with no byte. With the full communication_timeout_ms_ a single lost
-  // reply stalled the loop for 100 ms (about five missed cycles), so wait only as long as the
-  // read budget. Nothing back at all means the request itself was probably lost: ask once more
-  // before treating the cycle as failed.
-  const auto sync_read = [this]() {
-    servo_->IOTimeOut = static_cast<unsigned long>(
-      std::min(read_cycle_budget_ms_, communication_timeout_ms_));
-    const int received = servo_->syncReadPacketTx(
-      read_sync_ids_.data(), static_cast<u8>(read_sync_ids_.size()),
-      SMS_STS_PRESENT_POSITION_L, SYNC_READ_FEEDBACK_LEN);
-    servo_->IOTimeOut = static_cast<unsigned long>(communication_timeout_ms_);
-    return received;
-  };
-  if (sync_read() == 0) {
-    sync_read();
-  }
-  int motors_answered = 0;
-  int motors_failed = 0;
+  servo_->syncReadPacketTx(
+    read_sync_ids_.data(), static_cast<u8>(read_sync_ids_.size()),
+    SMS_STS_PRESENT_POSITION_L, SYNC_READ_FEEDBACK_LEN);
 
   const auto read_cycle_deadline =
     std::chrono::steady_clock::now() + std::chrono::milliseconds(read_cycle_budget_ms_);
@@ -1051,7 +1023,7 @@ hardware_interface::return_type STSHardwareInterface::read(
     if (std::chrono::steady_clock::now() >= read_cycle_deadline) {
       // Not a communication failure - we simply ran out of time this cycle to even ask this
       // motor (syncReadPacketRx can itself block up to communication_timeout_ms_, which would
-      // only make the overrun worse). Deliberately does NOT touch consecutive_failed_read_cycles_,
+      // only make the overrun worse). Deliberately does NOT touch consecutive_read_errors_,
       // which is reserved for motors we actually queried and got no valid response from:
       // counting "never asked" the same as "asked and failed" let a single genuinely slow
       // motor cascade into up to N synthetic failures within microseconds, tripping recovery
@@ -1069,19 +1041,39 @@ hardware_interface::return_type STSHardwareInterface::read(
 
     int result = servo_->syncReadPacketRx(read_sync_ids_[i], feedback);
     if (result != SYNC_READ_FEEDBACK_LEN) {
-      ++motors_failed;
+      consecutive_read_errors_++;
       RCLCPP_WARN_THROTTLE(
         logger_,
         throttle_clock_, 1000,
-        "Failed to read feedback from motor %d (joint '%s') via SyncRead",
-        joints_[i].motor_id, joints_[i].name.c_str());
-      // Keep this motor's last known state and carry on with the rest. Whether a run of failures
-      // warrants recovery is decided once per cycle, after the loop.
+        "Failed to read feedback from motor %d (joint '%s') via SyncRead - error count: %d/%d",
+        joints_[i].motor_id, joints_[i].name.c_str(),
+        consecutive_read_errors_, MAX_CONSECUTIVE_ERRORS);
+
+      if (consecutive_read_errors_ >= MAX_CONSECUTIVE_ERRORS) {
+        RCLCPP_ERROR(
+          logger_,
+          "Too many consecutive read errors (%d) - last failure on motor %d (joint '%s'), attempting recovery...",
+          consecutive_read_errors_, joints_[i].motor_id, joints_[i].name.c_str());
+
+        if (attempt_error_recovery()) {
+          RCLCPP_INFO(
+            logger_,
+            "Error recovery successful");
+          consecutive_read_errors_ = 0;
+        } else {
+          RCLCPP_ERROR(
+            logger_,
+            "Error recovery failed");
+          return hardware_interface::return_type::ERROR;
+        }
+      }
+      // Below threshold: tolerate the glitch, keep this motor's last known state, keep polling
+      // the rest instead of failing the whole read cycle over one transient error.
       continue;
     }
 
-    ++motors_answered;
-    last_read_ok_time_ = std::chrono::steady_clock::now();
+    // Reset error counter on successful read
+    consecutive_read_errors_ = 0;
 
     // Decode the feedback block directly - offsets match SMS_STS_PRESENT_* register addresses
     // relative to SMS_STS_PRESENT_POSITION_L, same layout FeedBack()/Read*(-1) used internally.
@@ -1134,33 +1126,6 @@ hardware_interface::return_type STSHardwareInterface::read(
     put_state(ST_IS_MOVING, i, (raw_is_moving > 0) ? 1.0 : 0.0);
   }
 
-  // A cycle in which no motor answered (even after the retry) is one lost transaction. Only a run
-  // of those, with no good read for recovery_min_silence_ms_, justifies reopening the port.
-  if (motors_answered > 0) {
-    consecutive_failed_read_cycles_ = 0;
-  } else if (motors_failed > 0) {
-    ++consecutive_failed_read_cycles_;
-    const auto silent_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-      std::chrono::steady_clock::now() - last_read_ok_time_).count();
-    if (conversions::should_attempt_recovery(
-        consecutive_failed_read_cycles_, MAX_FAILED_READ_CYCLES, silent_ms, recovery_min_silence_ms_))
-    {
-      RCLCPP_ERROR(
-        logger_,
-        "No motor answered for %d read cycles in a row (%lld ms since the last good read), attempting recovery...",
-        consecutive_failed_read_cycles_, static_cast<long long>(silent_ms));
-      if (attempt_error_recovery()) {
-        RCLCPP_INFO(logger_, "Error recovery successful");
-        consecutive_failed_read_cycles_ = 0;
-      } else if (begin_reconnect()) {
-        return hardware_interface::return_type::OK;
-      } else {
-        RCLCPP_ERROR(logger_, "Error recovery failed");
-        return hardware_interface::return_type::ERROR;
-      }
-    }
-  }
-
   return hardware_interface::return_type::OK;
 }
 
@@ -1193,10 +1158,6 @@ hardware_interface::return_type STSHardwareInterface::write(
     process_pending_one_key_calibration_mock();
 
     return hardware_interface::return_type::OK;
-  }
-
-  if (reconnecting_) {
-    return hardware_interface::return_type::OK;  // serial is down; read() is retrying it
   }
 
   // Check for broadcast emergency stop (stops ALL motors)
@@ -1690,9 +1651,6 @@ bool STSHardwareInterface::parse_bool_param(const std::string& key, bool default
 /** @brief Check a write SDK return code; logs, tracks recovery, returns error on failure */
 Result STSHardwareInterface::check_write(int result, size_t idx, const char* operation)
 {
-  if (reconnecting_) {
-    return std::nullopt;  // already reconnecting: one recovery attempt per outage, not per write
-  }
   if (result != 1) {
     consecutive_write_errors_++;
     int servo_error = servo_->getErr();
@@ -1710,8 +1668,6 @@ Result STSHardwareInterface::check_write(int result, size_t idx, const char* ope
         consecutive_write_errors_, joints_[idx].motor_id, joints_[idx].name.c_str());
       if (attempt_error_recovery()) {
         consecutive_write_errors_ = 0;
-      } else if (begin_reconnect()) {
-        return std::nullopt;
       } else {
         return std::string(operation) + " failed on motor " + std::to_string(joints_[idx].motor_id);
       }
@@ -1781,7 +1737,7 @@ bool STSHardwareInterface::seed_servo_commands_from_feedback()
 }
 
 /** @brief Attempt to recover from communication errors by pinging motors */
-bool STSHardwareInterface::attempt_error_recovery(bool quick, bool reopen)
+bool STSHardwareInterface::attempt_error_recovery()
 {
   RCLCPP_WARN(logger_, "Attempting error recovery - reinitializing serial connection to %s", serial_port_.c_str());
 
@@ -1791,35 +1747,32 @@ bool STSHardwareInterface::attempt_error_recovery(bool quick, bool reopen)
   }
 
   // Close and reopen serial port
-  if (reopen) {
-    servo_->end();
-    if (!servo_->begin(baud_rate_, serial_port_.c_str())) {
-      RCLCPP_ERROR(logger_, "Failed to reopen serial port %s during recovery", serial_port_.c_str());
-      return false;
-    }
+  servo_->end();
+  if (!servo_->begin(baud_rate_, serial_port_.c_str())) {
+    RCLCPP_ERROR(logger_, "Failed to reopen serial port %s during recovery", serial_port_.c_str());
+    return false;
   }
 
   // Restore communication timeout
   servo_->IOTimeOut = communication_timeout_ms_;
 
   // Verify and reinitialize all motors, retrying each ping before giving up on it.
-  const int ping_attempts = quick ? 1 : recovery_ping_retry_attempts_;
   for (size_t i = 0; i < joints_.size(); ++i) {
     bool responded = false;
-    for (int attempt = 1; attempt <= ping_attempts; ++attempt) {
+    for (int attempt = 1; attempt <= recovery_ping_retry_attempts_; ++attempt) {
       if (servo_->Ping(joints_[i].motor_id) != -1) {
         responded = true;
         break;
       }
-      if (attempt < ping_attempts) {
+      if (attempt < recovery_ping_retry_attempts_) {
         RCLCPP_WARN(logger_, "Motor %d (joint '%s') ping %d/%d failed during recovery, retrying...",
-          joints_[i].motor_id, joints_[i].name.c_str(), attempt, ping_attempts);
+          joints_[i].motor_id, joints_[i].name.c_str(), attempt, recovery_ping_retry_attempts_);
         std::this_thread::sleep_for(std::chrono::milliseconds(recovery_ping_retry_delay_ms_));
       }
     }
     if (!responded) {
-      RCLCPP_ERROR(logger_, "Motor %d (joint '%s') not responding%s (%d attempts)",
-        joints_[i].motor_id, joints_[i].name.c_str(), reopen ? " after serial reinit" : "", ping_attempts);
+      RCLCPP_ERROR(logger_, "Motor %d (joint '%s') not responding after serial reinit (%d attempts)",
+        joints_[i].motor_id, joints_[i].name.c_str(), recovery_ping_retry_attempts_);
       return false;
     }
 
@@ -1833,54 +1786,6 @@ bool STSHardwareInterface::attempt_error_recovery(bool quick, bool reopen)
 
   RCLCPP_INFO(logger_, "Successfully recovered communication with all motors");
   return true;
-}
-
-/** @brief Enter reconnect mode after a failed recovery (if enabled) */
-bool STSHardwareInterface::begin_reconnect()
-{
-  if (reconnect_timeout_ms_ <= 0) {
-    return false;
-  }
-  reconnecting_ = true;
-  reconnect_started_ = last_reconnect_attempt_ = std::chrono::steady_clock::now();
-  reconnect_attempts_ = 0;
-  RCLCPP_ERROR(logger_,
-    "Error recovery failed - holding the last states and retrying every %d ms for up to %d ms",
-    reconnect_retry_interval_ms_, reconnect_timeout_ms_);
-  return true;
-}
-
-/** @brief One read() cycle in reconnect mode: retry recovery on an interval, give up on timeout */
-hardware_interface::return_type STSHardwareInterface::reconnect_step()
-{
-  const auto now = std::chrono::steady_clock::now();
-  const auto since = [&](auto t) {
-    return std::chrono::duration_cast<std::chrono::milliseconds>(now - t).count();
-  };
-  if (since(last_reconnect_attempt_) < reconnect_retry_interval_ms_) {
-    return hardware_interface::return_type::OK;
-  }
-  last_reconnect_attempt_ = now;
-
-  // The commands may be stale by now (the controller kept running on held states): reseed them
-  // from where the arm really is so it does not lurch to an old target on reconnect.
-  // Quick pings so an attempt costs one serial timeout, not several (the control loop is blocked
-  // for as long as it runs); reopening the port is rarer still, as it can disturb a flaky link.
-  const bool reopen = (reconnect_attempts_++ % 4) == 0;
-  if (attempt_error_recovery(/*quick=*/true, reopen) && seed_servo_commands_from_feedback()) {
-    RCLCPP_INFO(logger_, "Communication restored after %lld ms", static_cast<long long>(since(reconnect_started_)));
-    reconnecting_ = false;
-    reconnect_attempts_ = 0;
-    consecutive_failed_read_cycles_ = 0;
-    consecutive_write_errors_ = 0;
-    last_read_ok_time_ = now;
-    return hardware_interface::return_type::OK;
-  }
-  if (since(reconnect_started_) >= reconnect_timeout_ms_) {
-    RCLCPP_ERROR(logger_, "Still no communication after %d ms - giving up", reconnect_timeout_ms_);
-    return hardware_interface::return_type::ERROR;
-  }
-  return hardware_interface::return_type::OK;
 }
 
 /** @brief Emergency stop service callback */

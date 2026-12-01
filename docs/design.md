@@ -429,8 +429,7 @@ Motor torque is managed as follows:
 The hardware interface automatically recovers from communication failures:
 
 **Recovery Trigger:**
-- Writes: after 5 consecutive write errors
-- Reads: after 3 read cycles in a row in which no motor answered (even after the in-cycle retry), and no successful read for `recovery_min_silence_ms`. The count is per cycle, not per motor: a sync read that returns nothing fails all the motors at once, and counting those separately made one lost transaction look like a run of errors
+- Activates after 5 consecutive read or write errors
 - Error messages identify the specific failing motor by ID and joint name for easier diagnostics
 - The servo's status byte is decoded into named faults (`voltage error`, `overheat error`,
   `overload error`, or `OK`) via `conversions::decode_servo_error()` instead of logging a raw
@@ -446,32 +445,24 @@ The hardware interface automatically recovers from communication failures:
 
 ```mermaid
 flowchart TD
-    A["a write error, or a read cycle<br/>in which no motor answered"] --> B["error counter + 1"]
-    B --> C{"writes: 5 errors in a row<br/>reads: no motor answered for 3 cycles<br/>and no good read for<br/>recovery_min_silence_ms?"}
+    A["read or write error on a motor"] --> B["error counter + 1"]
+    B --> C{"5 consecutive errors?"}
     C -- no --> D["tolerate: keep last state, carry on"]
     C -- yes --> E["close and reopen the serial port"]
-    E -- fails --> R{"reconnect_timeout_ms > 0?"}
-    R -- no --> F["return ERROR"]
-    R -- yes --> K["reconnect mode: hold last states,<br/>skip serial traffic, retry every<br/>reconnect_retry_interval_ms"]
-    K -- "recovers" --> I
-    K -- "timeout" --> F
+    E -- fails --> F["return ERROR"]
     E --> G["ping every motor<br/>(recovery_ping_retry_attempts, recovery_ping_retry_delay_ms)"]
-    G -- "a motor never answers" --> R
+    G -- "a motor never answers" --> F
     G --> H["InitMotor with its operating mode<br/>(torque on for commanded joints, off for read-only)"]
-    H -- fails --> R
-    H --> I["counter reset to 0, resume<br/>(after a reconnect: position commands<br/>reseeded from the motors)"]
+    H -- fails --> F
+    H --> I["counter reset to 0, resume"]
     F --> J["on_error: stop every motor and disable torque"]
 ```
 
-Read and write errors are counted separately, and a read cycle in which any motor answers resets the read count. A motor skipped because `read_cycle_budget_ms` ran out is not counted as an error.
-
-A lost or corrupted frame costs little. **Short sync-read wait, one retry:** `syncReadPacketTx()` sends the request and then blocks until every reply has arrived or the serial timeout passes with no byte. It is given `read_cycle_budget_ms` (capped by `communication_timeout_ms`) instead of the full serial timeout, so a lost reply costs about 15 ms instead of 100 ms (five missed cycles). If nothing at all came back, the request is sent once more in the same cycle before the cycle counts as failed.
+Read and write errors are counted separately, and a successful read resets the read counter. A motor skipped because `read_cycle_budget_ms` ran out is not counted as an error.
 
 **Recovery Failure:**
-- By default (`reconnect_timeout_ms: 0`) a failed recovery transitions the hardware interface to ERROR state. Manual intervention is then required (restart controller_manager or hardware interface).
-- With `reconnect_timeout_ms > 0` it enters reconnect mode instead: `read()` keeps the last states, `write()` stops touching the serial port, and `read()` retries the whole recovery every `reconnect_retry_interval_ms`. The servos hold their last goal on their own meanwhile. On success the position commands are reseeded from the motors' real positions (as `hold_position_on_activate` does), because the controllers kept running against held states and their commands may be stale. If the timeout passes first it returns ERROR as above. Reconnect attempts are cheap: one ping per motor with no waiting between pings (so an attempt costs at most about one serial timeout, not several), and the serial port is reopened only on every 4th attempt, since reopening can disturb a flaky link. The first recovery after a fault still uses the full `recovery_ping_retry_attempts` x `recovery_ping_retry_delay_ms`.
-- `recovery_min_silence_ms` applies to reads only: a run of failed reads reopens the serial port only once no read has succeeded for that long, so a brief bus stall is ridden out instead of provoking a port reopen. Write errors are still counted only.
-- A read cycle in which every motor failed points at the bus (or the request being lost), not at one servo: any motor answering resets the count. Per-motor failures are still logged individually.
+- If recovery fails, hardware interface transitions to ERROR state
+- Manual intervention required (restart controller_manager or hardware interface)
 
 ### Motor Diagnostics
 

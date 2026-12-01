@@ -343,19 +343,3 @@ int main(int argc, char ** argv)
   testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
 }
-
-// ===== should_attempt_recovery =====
-
-TEST(ShouldAttemptRecovery, NeedsBothTheErrorCountAndTheSilence)
-{
-  EXPECT_FALSE(should_attempt_recovery(4, 5, 10000, 200));  // too few errors, however long
-  EXPECT_FALSE(should_attempt_recovery(5, 5, 199, 200));    // enough errors, but a brief stall
-  EXPECT_TRUE(should_attempt_recovery(5, 5, 200, 200));
-  EXPECT_TRUE(should_attempt_recovery(9, 5, 5000, 200));
-}
-
-TEST(ShouldAttemptRecovery, ZeroSilenceKeepsTheCountOnlyBehaviour)
-{
-  EXPECT_TRUE(should_attempt_recovery(5, 5, 0, 0));
-  EXPECT_FALSE(should_attempt_recovery(4, 5, 0, 0));
-}

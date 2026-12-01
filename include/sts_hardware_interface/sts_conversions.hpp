@@ -190,19 +190,6 @@ inline std::string decode_servo_error(uint8_t error_byte)
   return result;
 }
 
-/**
- * @brief Whether a run of failed reads justifies reopening the serial port.
- *
- * Needs both `max_errors` failed reads in a row and at least `min_silence_ms` since the last
- * successful read: a brief bus stall (a few cycles) is ridden out instead of provoking a port
- * reopen, which can make a short glitch worse.
- */
-inline bool should_attempt_recovery(
-  int consecutive_errors, int max_errors, int64_t ms_since_last_ok, int min_silence_ms)
-{
-  return consecutive_errors >= max_errors && ms_since_last_ok >= min_silence_ms;
-}
-
 }  // namespace conversions
 }  // namespace sts_hardware_interface
 
