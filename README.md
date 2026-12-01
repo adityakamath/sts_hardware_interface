@@ -160,8 +160,8 @@ This node is recommended for all robots using STS motors to ensure safe operatio
 |-----------|------|---------|-------------|
 | `serial_port` | string | *required* | Serial port path (e.g., `/dev/ttyACM0`) |
 | `baud_rate` | int | 1000000 | Baud rate: 9600-1000000 |
-| `communication_timeout_ms` | int | 100 | Serial timeout: 1-1000 ms |
-| `read_cycle_budget_ms` | int | 15 | Time budget for the per-cycle SyncRead replies across all motors: 1-1000 ms. Motors not reached in time keep their last state. |
+| `communication_timeout_ms` | int | 100 | Serial timeout: 1-1000 ms. The per-cycle SyncRead uses the smaller of this and `read_cycle_budget_ms` |
+| `read_cycle_budget_ms` | int | 15 | Time budget for the per-cycle SyncRead replies across all motors: 1-1000 ms. This is also the longest the SyncRead waits for replies, so a lost reply costs at most this long (capped by `communication_timeout_ms`). Motors not reached in time keep their last state. |
 | `use_sync_write` | bool | true | Enable SyncWrite for multi-motor setups |
 | `enable_mock_mode` | bool | false | Simulation mode (no hardware) |
 | `proportional_vel_max` | int | 0 | **SyncWrite only.** Velocity value [0–smallest per-joint `max_velocity_steps` among servo-mode joints] assigned to the joint with the largest `\|target_position - current_position\|` delta. All others are scaled proportionally so every joint arrives at its target at the same time. Set to `0` to disable (falls back to per-joint commanded velocity, or raw 0 = hardware max speed if the interface is not declared). Has no effect when `use_sync_write=false`. |
@@ -170,6 +170,17 @@ This node is recommended for all robots using STS motors to ensure safe operatio
 | `proportional_acc_deadband` | double | 0.05 | **SyncWrite only.** Minimum max-delta (rad/s) below which acceleration 0 is sent to all wheels (steady-state cruise, avoids noise-driven jitter). Has no effect when `use_sync_write=false` or `proportional_acc_max=0`. |
 | `reset_states_on_activate` | bool | true | Reset position/velocity states to zero on activation for clean odometry |
 | `hold_position_on_activate` | bool | false | Seed each commanded position-mode joint's `position` command from the motor's real position on activation, so the servo holds still instead of moving to the initial 0.0 command until a controller writes its own. Independent of `reset_states_on_activate`. On real hardware, activation fails if a motor's position cannot be read (retried using `configure_ping_retry_attempts`/`configure_ping_retry_delay_ms`). |
+
+### Communication-loss tuning
+
+These are ROS parameters of the interface's `sts_hardware_interface_node` (set them from the controller manager's YAML, e.g. `/**/sts_hardware_interface_node: ros__parameters:`), not URDF `<param>`s. Real hardware only.
+
+| Parameter | Default | Description |
+|-----------|---------|-------------|
+| `recovery_min_silence_ms` | 200 | Reopen the serial port only after 3 read cycles in a row in which no motor answered **and** this long without a successful read, so a brief bus stall is ridden out. `0` = cycle count only |
+| `reconnect_timeout_ms` | 0 (off) | If recovery fails, keep the last states and keep retrying for up to this long instead of going to ERROR straight away. The arm's servos hold their last goal meanwhile. `0` = go to ERROR immediately |
+| `reconnect_retry_interval_ms` | 500 | Time between recovery attempts while reconnecting |
+| `recovery_ping_retry_attempts`, `recovery_ping_retry_delay_ms` | 5, 20 | Pings per motor (and the wait between them) during one recovery attempt |
 
 ## Joint Parameters
 

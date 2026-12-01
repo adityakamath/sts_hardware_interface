@@ -4,6 +4,7 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -112,7 +113,7 @@ private:
   // (default: 15ms). Without this, each unresponsive motor blocks up to communication_timeout_ms_
   // on its own, and those stack per-cycle - one bad motor can already blow a 50Hz/20ms control
   // loop's budget outright. Once exceeded, remaining motors this cycle are treated as failed
-  // reads (consecutive_read_errors_ incremented, last known state kept) instead of being polled.
+  // reads (counted per motor in the log only, last known state kept) instead of being polled.
   int read_cycle_budget_ms_;
   bool enable_mock_mode_;
   bool use_sync_write_;  // Use SyncWrite for multi-motor commands
@@ -209,9 +210,12 @@ private:
   bool emergency_stop_active_;     // Applied in write(): motors stopped, commands ignored
 
   // ===== ERROR TRACKING =====
-  int consecutive_read_errors_;
+  int consecutive_failed_read_cycles_;  // read cycles in a row in which no motor answered
   int consecutive_write_errors_;
-  static constexpr int MAX_CONSECUTIVE_ERRORS = 5;
+  static constexpr int MAX_CONSECUTIVE_ERRORS = 5;  // write errors in a row before recovery
+  /// Read cycles in a row with no motor answering (after the in-cycle retry) before recovery is
+  /// considered. A whole cycle failing is one lost transaction, not six independent errors.
+  static constexpr int MAX_FAILED_READ_CYCLES = 3;
   /// Default per-command ACC (protocol units, 0-254) for position-mode joints with no
   /// "acceleration" command interface (the command would then never be written and would
   /// otherwise stay at its default, 0). Confirmed empirically against a real servo, ROS
@@ -226,6 +230,20 @@ private:
   int configure_ping_retry_delay_ms_ = 20;
   int recovery_ping_retry_attempts_ = 5;
   int recovery_ping_retry_delay_ms_ = 20;
+  // Communication-loss handling, configurable via node parameters (see on_configure()).
+  // recovery_min_silence_ms_: failed reads alone do not reopen the serial port; the bus must also
+  //   have been silent this long (0 = count only, the old behaviour).
+  // reconnect_timeout_ms_: > 0 enables reconnect mode - after a failed recovery keep the last
+  //   states, stop touching the serial port and retry every reconnect_retry_interval_ms_, only
+  //   returning ERROR once this long has passed (0 = return ERROR straight away, the old behaviour).
+  int recovery_min_silence_ms_ = 200;
+  int reconnect_timeout_ms_ = 0;
+  int reconnect_retry_interval_ms_ = 500;
+  bool reconnecting_ = false;
+  int reconnect_attempts_ = 0;
+  std::chrono::steady_clock::time_point last_read_ok_time_{};
+  std::chrono::steady_clock::time_point reconnect_started_{};
+  std::chrono::steady_clock::time_point last_reconnect_attempt_{};
 
   // Unit conversion constants (step/rad conversions live in sts_conversions.hpp)
   static constexpr double VOLTAGE_SCALE = 0.1;      // 1 unit = 0.1V (Feetech spec)
@@ -296,7 +314,13 @@ private:
   bool seed_servo_commands_from_feedback();
 
   /** @brief Attempt to recover from communication errors by pinging motors */
-  bool attempt_error_recovery();
+  /// `quick`: one ping per motor and no waiting between pings (reconnect retries, which must not
+  /// stall the control loop); `reopen`: close and reopen the serial port first.
+  bool attempt_error_recovery(bool quick = false, bool reopen = true);
+  /// Enter reconnect mode after a failed recovery; false if reconnect mode is disabled.
+  bool begin_reconnect();
+  /// One read() cycle while reconnecting: retry recovery at the configured interval.
+  hardware_interface::return_type reconnect_step();
 
   /** @brief Stop a motor based on its operating mode */
   int stop_motor(size_t idx, int acceleration = 0);
