@@ -823,10 +823,18 @@ hardware_interface::CallbackReturn STSHardwareInterface::on_activate(
     for (size_t i = 0; i < joints_.size(); ++i) {
       put_state(ST_POSITION, i, 0.0);
       put_state(ST_VELOCITY, i, 0.0);
+      joints_[i].unwrapped_position = 0.0;  // restart the multi-turn count (Mode 1 joints)
     }
     RCLCPP_INFO(logger_, "All motors activated and ready - odometry initialized to zero (position and velocity)");
   } else {
     RCLCPP_INFO(logger_, "All motors activated and ready - state reset disabled, preserving existing odometry");
+  }
+
+  // Whatever the reset flag says, the raw-angle reference from before this activation is stale (a
+  // wheel can turn while the interface is deactivated): reseed it on the next read() instead of
+  // diffing against it, which would fold a fake rotation into the multi-turn position for good.
+  for (auto & joint : joints_) {
+    joint.last_raw_angle = std::numeric_limits<double>::quiet_NaN();
   }
 
   // Independent of reset_states_on_activate: that flag decides what odometry reports, this one
@@ -1082,13 +1090,27 @@ hardware_interface::return_type STSHardwareInterface::read(
       SMS_STS_PRESENT_POSITION_L - SMS_STS_PRESENT_POSITION_L,
       SMS_STS_PRESENT_POSITION_H - SMS_STS_PRESENT_POSITION_L,
       SMS_STS_DIRECTION_BIT_POS);
-    put_state(ST_POSITION, i, conversions::raw_position_to_radians(raw_position, joints_[i].position_center));
+    const double raw_angle = conversions::raw_position_to_radians(raw_position, joints_[i].position_center);
+    if (joints_[i].operating_mode == MODE_VELOCITY) {
+      // Report a multi-turn position: accumulate the wrap-safe delta between consecutive
+      // single-turn readings. Safe at any realistic wheel speed - even at 4.6 rad/s and a 100 Hz
+      // loop one cycle is about 0.046 rad, nowhere near the half turn that would alias.
+      if (!std::isnan(joints_[i].last_raw_angle)) {
+        joints_[i].unwrapped_position += conversions::shortest_angle_delta(joints_[i].last_raw_angle, raw_angle);
+      }
+      joints_[i].last_raw_angle = raw_angle;
+      put_state(ST_POSITION, i, joints_[i].unwrapped_position);
+    } else {
+      put_state(ST_POSITION, i, raw_angle);
+    }
 
     // Always clamp the reported position to URDF limits. A joint can drift past software limits
     // under gravity during estop, or be physically moved outside limits before startup. Clamping
     // here prevents JointSaturationLimiter from deactivating the controller; write() already
     // clamps commands, so the motor will be commanded to the nearest limit and return to range.
-    if (joints_[i].has_position_limits) {
+    // Not for Mode 1: there the state is the multi-turn accumulator above, not a bounded joint
+    // angle, and clamping it would pin it at the limit for good once reached.
+    if (joints_[i].has_position_limits && joints_[i].operating_mode != MODE_VELOCITY) {
       put_state(ST_POSITION, i, std::clamp(state_val(ST_POSITION, i), joints_[i].position_min, joints_[i].position_max));
     }
 
@@ -1560,6 +1582,11 @@ void STSHardwareInterface::process_pending_one_key_calibration()
       all_ok = false;
       continue;
     }
+
+    // CalibrationOfs just recentered the encoder, so the next read()'s raw angle is relative to a
+    // new reference: reseed it rather than diff against the old one, which would be read as a huge
+    // fake rotation. The accumulated multi-turn position is kept, as it is across activation.
+    joints_[idx].last_raw_angle = std::numeric_limits<double>::quiet_NaN();
 
     if (auto r = check(servo_->FeedBack(motor_id), "FeedBack"); r.has_value()) {
       RCLCPP_ERROR(logger_, "One-key calibration: feedback verify failed on motor %d (%s)",

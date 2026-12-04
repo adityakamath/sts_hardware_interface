@@ -5,6 +5,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -286,6 +287,13 @@ private:
     int position_center = conversions::STS_DEFAULT_CENTER;  // Raw step for 0 rad
     int max_velocity_steps = DEFAULT_MAX_VELOCITY_STEPS;    // Motor max velocity, steps/s (model-dependent)
     std::optional<double> initial_position;                 // Mode 0 only (rad): initial position command; unset = 0.0
+    // Multi-turn position, Mode 1 (MODE_VELOCITY) joints only. PRESENT_POSITION is single-turn
+    // (0..4095 steps), fine for a Mode 0 joint inside one revolution but wrong for a continuously
+    // spinning wheel: diff_drive_controller (open_loop: false) differences position every cycle, so
+    // each wrap would read as a huge fake velocity. read() accumulates the wrap-safe delta between
+    // consecutive readings instead.
+    double last_raw_angle = std::numeric_limits<double>::quiet_NaN();  // Previous single-turn angle (rad); NaN = reseed on the next read
+    double unwrapped_position = 0.0;                                   // Accumulated multi-turn position (rad)
     std::array<std::optional<int>, EEPROM_REG_COUNT> eeprom;  // Unset = leave the servo's value alone
   };
 

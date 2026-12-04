@@ -224,7 +224,7 @@ This node is recommended for all robots using STS motors to ensure safe operatio
 
 The hardware always exports all 7 state interfaces for every joint (regardless of operating mode):
 
-- `position` - Current position (radians)
+- `position` - Current position (radians). For velocity-mode (Mode 1) joints, such as wheels, it keeps counting across revolutions instead of wrapping each turn, so odometry works
 - `velocity` - Current velocity (rad/s)
 - `effort` - Motor load percentage (-1.0 to +1.0, normalized)
 - `voltage` - Supply voltage (volts)
