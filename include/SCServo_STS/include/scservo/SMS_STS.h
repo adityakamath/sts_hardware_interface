@@ -275,6 +275,10 @@ class SMS_STS : public SCSerial
 	virtual int WriteMaxAngleLimit(u8 ID, u16 value);
 	virtual int ReadMaxAngleLimit(u8 ID);
 	virtual int WriteOverloadTorque(u8 ID, u8 value);
+	/** Maximum torque limit, EEPROM addr 16/17: 0-1000 per mille of the motor's own maximum. */
+	virtual int WriteMaxTorque(u8 ID, u16 value);
+	/** Live torque limit, RAM addr 48/49: 0-1000 per mille. The EEPROM maximum only seeds it at power-up. */
+	virtual int WriteTorqueLimit(u8 ID, u16 value);
 	virtual int ReadOverloadTorque(u8 ID);
 	virtual int WriteReturnDelay(u8 ID, u8 value);
 	virtual int ReadReturnDelay(u8 ID);

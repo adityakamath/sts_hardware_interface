@@ -138,6 +138,24 @@ TEST(ConversionsTest, RadSToRawVelocity_Clamps) {
   }
 }
 
+// ---- effort_to_fraction / fraction_to_effort ----
+
+/** @brief Without a rated torque the effort is already the fraction */
+TEST(ConversionsTest, EffortFraction_UnratedPassesThrough) {
+  EXPECT_DOUBLE_EQ(effort_to_fraction(0.5, 0.0), 0.5);
+  EXPECT_DOUBLE_EQ(fraction_to_effort(0.5, 0.0), 0.5);
+}
+
+/** @brief With a rated torque the effort is in N.m and converts both ways */
+TEST(ConversionsTest, EffortFraction_RatedConvertsAndRoundTrips) {
+  EXPECT_DOUBLE_EQ(effort_to_fraction(1.0, 2.0), 0.5);
+  EXPECT_DOUBLE_EQ(effort_to_fraction(-2.942, 2.942), -1.0);
+  EXPECT_DOUBLE_EQ(fraction_to_effort(0.5, 4.9), 2.45);
+  for (double effort : {-2.0, -0.3, 0.0, 0.7, 2.0}) {
+    EXPECT_NEAR(fraction_to_effort(effort_to_fraction(effort, 2.0), 2.0), effort, 1e-12);
+  }
+}
+
 // ---- effort_to_raw_pwm ----
 
 /** @brief Sign-inverted: 0 → 0; +1.0 → -1000; -0.5 → +500 */

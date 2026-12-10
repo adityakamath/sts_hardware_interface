@@ -124,3 +124,13 @@ version. These three were added upstream in
 [adityakamath/SCServo_Linux](https://github.com/adityakamath/SCServo_Linux) in
 the same change, keeping this vendored copy aligned per this file's own
 stated goal (§ intro).
+
+### Torque registers
+
+`WriteMaxTorque` (EEPROM addr 16/17, the maximum torque limit) and
+`WriteTorqueLimit` (RAM addr 48/49, the live torque limit) were added here, both
+0–1000 per mille of the motor's own maximum. The register addresses are the ones
+already defined in `SMS_STS.h`; `sts_hardware_interface`'s `torque_limit`
+joint parameter writes both. They are not in the upstream
+[adityakamath/SCServo_Linux](https://github.com/adityakamath/SCServo_Linux) copy
+yet.

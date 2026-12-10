@@ -253,6 +253,7 @@ private:
     EEPROM_PROTECTION_CURRENT, EEPROM_OVERLOAD_TORQUE, EEPROM_RETURN_DELAY, EEPROM_DEADBAND,
     EEPROM_INTERNAL_MAX_VEL, EEPROM_INTERNAL_MAX_ACC, EEPROM_INTERNAL_ACC_COEFF,
     EEPROM_INTERNAL_CONTROL_PERIOD,
+    EEPROM_TORQUE_LIMIT,
     EEPROM_REG_COUNT
   };
 
@@ -283,6 +284,7 @@ private:
     bool has_velocity_limits = false;
     double effort_max = 1.0;
     bool has_effort_limits = false;
+    double rated_torque = 0.0;                 // N.m, the motor's own maximum; 0 = effort is a fraction
     int position_center = conversions::STS_DEFAULT_CENTER;  // Raw step for 0 rad
     int max_velocity_steps = DEFAULT_MAX_VELOCITY_STEPS;    // Motor max velocity, steps/s (model-dependent)
     std::optional<double> initial_position;                 // Mode 0 only (rad): initial position command; unset = 0.0

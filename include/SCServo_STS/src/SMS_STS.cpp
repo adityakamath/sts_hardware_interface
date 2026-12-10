@@ -520,6 +520,16 @@ int SMS_STS::WriteOverloadTorque(u8 ID, u8 value)
 	return writeLockedByte(*this, ID, SMS_STS_OVERLOAD_TORQUE, value);
 }
 
+int SMS_STS::WriteMaxTorque(u8 ID, u16 value)
+{
+	return writeLockedWord(*this, ID, SMS_STS_MAX_TORQUE_L, value);
+}
+
+int SMS_STS::WriteTorqueLimit(u8 ID, u16 value)
+{
+	return writeWord(ID, SMS_STS_TORQUE_LIMIT_L, value);
+}
+
 int SMS_STS::ReadOverloadTorque(u8 ID)
 {
 	return readByteRegister(*this, ID, SMS_STS_OVERLOAD_TORQUE);
