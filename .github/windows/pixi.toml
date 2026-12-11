@@ -1,0 +1,17 @@
+# Environment for the Windows CI job (see ../workflows/ci.yml): ROS 2 Lyrical from RoboStack plus
+# the build tools colcon needs on Windows. Not needed to use the package; see the README for that.
+[workspace]
+name = "sts-hardware-interface-windows-ci"
+channels = ["https://prefix.dev/robostack-lyrical", "https://prefix.dev/conda-forge"]
+platforms = ["win-64"]
+
+[dependencies]
+ros-lyrical-desktop = "*"
+ros-lyrical-ros2-control = ">=6.10.1,<7"
+ros-lyrical-ros2-controllers = ">=6.9.0,<7"
+ros-lyrical-xacro = ">=2.1.1,<3"
+colcon-common-extensions = "*"
+compilers = "*"
+cmake = "*"
+ninja = "*"
+pkg-config = "*"

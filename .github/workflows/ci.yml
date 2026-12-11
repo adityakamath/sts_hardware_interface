@@ -182,3 +182,45 @@ jobs:
         with:
           name: colcon-logs-${{ matrix.ros_distro }}
           path: log
+
+  # The Win32 serial backend (SCSerial) and the MSVC settings in CMakeLists.txt only compile on
+  # Windows, so Linux CI never sees them. launch_testing does not run on Windows (the launch tests
+  # end with "Ran 0 tests"), so this job builds the package and runs the C++ unit tests and the
+  # lint checks; the launch tests run in the Linux job above.
+  windows:
+    name: build + unit tests (Windows, lyrical)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          path: src/sts_hardware_interface
+
+      - uses: prefix-dev/setup-pixi@v0.9.0
+        with:
+          manifest-path: src/sts_hardware_interface/.github/windows/pixi.toml
+          cache: true
+
+      - name: colcon build
+        run: >
+          pixi run --manifest-path src/sts_hardware_interface/.github/windows/pixi.toml
+          colcon build --merge-install --packages-select sts_hardware_interface
+          --cmake-args -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+
+      - name: colcon test (unit tests and lint, not the launch tests)
+        run: >
+          pixi run --manifest-path src/sts_hardware_interface/.github/windows/pixi.toml
+          colcon test --merge-install --packages-select sts_hardware_interface
+          --ctest-args -E launch --event-handlers console_direct+
+
+      - name: colcon test-result
+        run: >
+          pixi run --manifest-path src/sts_hardware_interface/.github/windows/pixi.toml
+          colcon test-result --verbose
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: colcon-logs-windows
+          path: log

@@ -12,6 +12,11 @@ if(NOT CMAKE_CXX_STANDARD)
   set(CMAKE_CXX_STANDARD_REQUIRED ON)
 endif()
 
+# MSVC: expose M_PI etc. from <cmath>, avoid windows.h min/max macros
+if(MSVC)
+  add_compile_definitions(_USE_MATH_DEFINES NOMINMAX)
+endif()
+
 # Compiler warnings
 if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
   add_compile_options(-Wall -Wextra -Wpedantic)
@@ -63,6 +68,11 @@ set_target_properties(${PROJECT_NAME}_plugin PROPERTIES
   # installed into the same lib/ directory, so this single entry is sufficient.
   INSTALL_RPATH "$<IF:$<PLATFORM_ID:Darwin>,@loader_path,$ORIGIN>"
 )
+if(WIN32)
+  # The plugin class has no explicit dllexport macros; export everything so the
+  # import library (.lib) is generated for tests / downstream linking.
+  set_target_properties(${PROJECT_NAME}_plugin PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
+endif()
 add_dependencies(${PROJECT_NAME}_plugin ${PROJECT_NAME}__rosidl_generator_cpp)
 
 # Motor Diagnostics Node
