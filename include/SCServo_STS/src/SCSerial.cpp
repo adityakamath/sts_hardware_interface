@@ -24,6 +24,20 @@
 
 #include "SCSerial.h"
 
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <string>
+#define SCSERIAL_INIT_PORT() (hPort = INVALID_HANDLE_VALUE)
+#else
+#define SCSERIAL_INIT_PORT() ((void) 0)
+#endif
+
 #ifdef __APPLE__
 #include <IOKit/serial/ioss.h> // IOSSIOSPEED for non-standard baud rates on macOS
 #include <sys/ioctl.h>
@@ -41,6 +55,7 @@ SCSerial::SCSerial()
 {
 	IOTimeOut = 100;
 	fd = -1;
+	SCSERIAL_INIT_PORT();
 	txBufLen = 0;
 }
 
@@ -53,6 +68,7 @@ SCSerial::SCSerial(u8 End) : SCS(End)
 {
 	IOTimeOut = 100;
 	fd = -1;
+	SCSERIAL_INIT_PORT();
 	txBufLen = 0;
 }
 
@@ -66,6 +82,7 @@ SCSerial::SCSerial(u8 End, u8 Level) : SCS(End, Level)
 {
 	IOTimeOut = 100;
 	fd = -1;
+	SCSERIAL_INIT_PORT();
 	txBufLen = 0;
 }
 
@@ -79,6 +96,65 @@ SCSerial::SCSerial(u8 End, u8 Level) : SCS(End, Level)
  * @param serialPort Device path (e.g., "/dev/ttyUSB0")
  * @return true on success, false on failure
  */
+#ifdef _WIN32
+bool SCSerial::begin(int baudRate, const char* serialPort)
+{
+	end();
+	if (serialPort == NULL)
+		return false;
+	// COM ports above COM9 require the \\.\ device namespace prefix (harmless for COM1-COM9)
+	static const std::string kDevicePrefix = "\\\\.\\";
+	std::string path = serialPort;
+	if (path.rfind(kDevicePrefix, 0) != 0)
+		path = kDevicePrefix + path;
+	HANDLE h = CreateFileA(path.c_str(), GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
+	                       FILE_ATTRIBUTE_NORMAL, NULL);
+	if (h == INVALID_HANDLE_VALUE) {
+		fprintf(stderr, "open: cannot open %s (error %lu)\n", serialPort, GetLastError());
+		return false;
+	}
+	hPort = h;
+	SetupComm(h, 4096, 4096);
+	DCB dcb;
+	memset(&dcb, 0, sizeof(dcb));
+	dcb.DCBlength = sizeof(dcb);
+	if (!GetCommState(h, &dcb)) {
+		end();
+		return false;
+	}
+	dcb.BaudRate = (DWORD) baudRate;
+	dcb.ByteSize = 8;
+	dcb.Parity = NOPARITY;
+	dcb.StopBits = ONESTOPBIT;
+	dcb.fBinary = TRUE;
+	dcb.fParity = FALSE;
+	dcb.fOutxCtsFlow = FALSE;
+	dcb.fOutxDsrFlow = FALSE;
+	dcb.fDtrControl = DTR_CONTROL_DISABLE;
+	dcb.fRtsControl = RTS_CONTROL_DISABLE;
+	dcb.fOutX = FALSE;
+	dcb.fInX = FALSE;
+	dcb.fNull = FALSE;
+	dcb.fAbortOnError = FALSE;
+	if (!SetCommState(h, &dcb)) {
+		fprintf(stderr, "SetCommState failed (error %lu)\n", GetLastError());
+		end();
+		return false;
+	}
+	COMMTIMEOUTS to;
+	memset(&to, 0, sizeof(to));
+	to.ReadIntervalTimeout = 0;
+	to.ReadTotalTimeoutConstant = (DWORD) IOTimeOut;
+	to.ReadTotalTimeoutMultiplier = 0;
+	to.WriteTotalTimeoutConstant = 100;
+	if (!SetCommTimeouts(h, &to)) {
+		end();
+		return false;
+	}
+	printf("serial speed %d\n", baudRate);
+	return true;
+}
+#else
 bool SCSerial::begin(int baudRate, const char* serialPort)
 {
 	if (fd != -1) {
@@ -164,6 +240,7 @@ bool SCSerial::begin(int baudRate, const char* serialPort)
 #endif
 	return true;
 }
+#endif
 
 /**
  * @brief Change serial port baud rate
@@ -171,6 +248,22 @@ bool SCSerial::begin(int baudRate, const char* serialPort)
  * @param baudRate New baud rate
  * @return 1 on success, -1 if port not open
  */
+#ifdef _WIN32
+int SCSerial::setBaudRate(int baudRate)
+{
+	if (hPort == INVALID_HANDLE_VALUE) {
+		return -1;
+	}
+	DCB dcb;
+	memset(&dcb, 0, sizeof(dcb));
+	dcb.DCBlength = sizeof(dcb);
+	if (!GetCommState((HANDLE) hPort, &dcb)) {
+		return -1;
+	}
+	dcb.BaudRate = (DWORD) baudRate;
+	return SetCommState((HANDLE) hPort, &dcb) ? 1 : -1;
+}
+#else
 int SCSerial::setBaudRate(int baudRate)
 {
 	if (fd == -1) {
@@ -183,7 +276,26 @@ int SCSerial::setBaudRate(int baudRate)
 	cfsetospeed(&curopt, CR_BAUDRATE);
 	return 1;
 }
+#endif
 
+#ifdef _WIN32
+int SCSerial::readSCS(unsigned char* nDat, int nLen)
+{
+	if (hPort == INVALID_HANDLE_VALUE) {
+		return 0;
+	}
+	// Read timeout is IOTimeOut ms per ReadFile call (see COMMTIMEOUTS in begin())
+	int rvLen = 0;
+	while (rvLen < nLen) {
+		DWORD got = 0;
+		if (!ReadFile((HANDLE) hPort, nDat + rvLen, (DWORD) (nLen - rvLen), &got, NULL) || got == 0) {
+			break;
+		}
+		rvLen += (int) got;
+	}
+	return rvLen;
+}
+#else
 int SCSerial::readSCS(unsigned char* nDat, int nLen)
 {
 	int fs_sel;
@@ -216,6 +328,7 @@ int SCSerial::readSCS(unsigned char* nDat, int nLen)
 		}
 	}
 }
+#endif
 
 /**
  * @brief Write data buffer to transmit buffer
@@ -265,16 +378,36 @@ int SCSerial::writeSCS(unsigned char bDat)
  *
  * Discards any unread data in the serial port receive buffer.
  */
+#ifdef _WIN32
+void SCSerial::rFlushSCS()
+{
+	if (hPort != INVALID_HANDLE_VALUE) {
+		PurgeComm((HANDLE) hPort, PURGE_RXCLEAR);
+	}
+}
+#else
 void SCSerial::rFlushSCS()
 {
 	tcflush(fd, TCIFLUSH);
 }
+#endif
 
 /**
  * @brief Flush transmit buffer
  *
  * Sends all buffered data from txBuf to the serial port.
  */
+#ifdef _WIN32
+void SCSerial::wFlushSCS()
+{
+	if (txBufLen && hPort != INVALID_HANDLE_VALUE) {
+		DWORD written = 0;
+		WriteFile((HANDLE) hPort, txBuf, (DWORD) txBufLen, &written, NULL);
+		// Write errors are not critical for this protocol; servo will timeout
+	}
+	txBufLen = 0;
+}
+#else
 void SCSerial::wFlushSCS()
 {
 	if (txBufLen) {
@@ -285,12 +418,22 @@ void SCSerial::wFlushSCS()
 		txBufLen = 0;
 	}
 }
+#endif
 
 /**
  * @brief Close serial port and cleanup
  *
  * Closes the serial port file descriptor if open.
  */
+#ifdef _WIN32
+void SCSerial::end() noexcept
+{
+	if (hPort != INVALID_HANDLE_VALUE) {
+		CloseHandle((HANDLE) hPort);
+		hPort = INVALID_HANDLE_VALUE;
+	}
+}
+#else
 void SCSerial::end() noexcept
 {
 	if (fd != -1) {
@@ -298,3 +441,4 @@ void SCSerial::end() noexcept
 		fd = -1;
 	}
 }
+#endif

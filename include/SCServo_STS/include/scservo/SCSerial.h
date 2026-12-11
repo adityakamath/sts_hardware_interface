@@ -38,12 +38,14 @@
 #define _SCSERIAL_H
 
 #include "SCS.h"
-#include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
+#ifndef _WIN32
+#include <fcntl.h>
 #include <sys/select.h>
 #include <termios.h>
 #include <unistd.h>
+#endif
 
 class SCSerial : public SCS
 {
@@ -73,9 +75,14 @@ class SCSerial : public SCS
 	virtual void end() noexcept;
 
   protected:
+#ifdef _WIN32
+	void* hPort;           // Win32 serial port HANDLE (INVALID_HANDLE_VALUE when closed)
+	int fd;                // unused on Windows; kept for API compatibility
+#else
 	int fd;                // serial port handle
 	struct termios orgopt; // fd ort opt
 	struct termios curopt; // fd cur opt
+#endif
 	unsigned char txBuf[SCSERVO_BUFFER_SIZE];
 	int txBufLen;
 };
