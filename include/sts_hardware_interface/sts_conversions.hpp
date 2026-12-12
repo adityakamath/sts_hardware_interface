@@ -126,21 +126,21 @@ inline int effort_to_raw_pwm(double effort)
 /**
  * @brief Convert an effort command to the normalized PWM fraction [-1.0, +1.0].
  *
- * rated_torque is the motor's own maximum torque in N.m. With it the effort command is in N.m and
- * becomes effort / rated_torque; without it (<= 0) the effort already is that fraction.
+ * stall_torque is the motor's own maximum torque in N.m. With it the effort command is in N.m and
+ * becomes effort / stall_torque; without it (<= 0) the effort already is that fraction.
  */
-inline double effort_to_fraction(double effort, double rated_torque)
+inline double effort_to_fraction(double effort, double stall_torque)
 {
-  return rated_torque > 0.0 ? effort / rated_torque : effort;
+  return stall_torque > 0.0 ? effort / stall_torque : effort;
 }
 
 /**
  * @brief Convert a motor load fraction [-1.0, +1.0] to the effort state: N.m when the motor's
- * rated_torque is known (> 0), otherwise the fraction itself.
+ * stall_torque is known (> 0), otherwise the fraction itself.
  */
-inline double fraction_to_effort(double fraction, double rated_torque)
+inline double fraction_to_effort(double fraction, double stall_torque)
 {
-  return rated_torque > 0.0 ? fraction * rated_torque : fraction;
+  return stall_torque > 0.0 ? fraction * stall_torque : fraction;
 }
 
 /**

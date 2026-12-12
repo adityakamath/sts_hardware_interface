@@ -140,13 +140,13 @@ TEST(ConversionsTest, RadSToRawVelocity_Clamps) {
 
 // ---- effort_to_fraction / fraction_to_effort ----
 
-/** @brief Without a rated torque the effort is already the fraction */
+/** @brief Without a stall torque the effort is already the fraction */
 TEST(ConversionsTest, EffortFraction_UnratedPassesThrough) {
   EXPECT_DOUBLE_EQ(effort_to_fraction(0.5, 0.0), 0.5);
   EXPECT_DOUBLE_EQ(fraction_to_effort(0.5, 0.0), 0.5);
 }
 
-/** @brief With a rated torque the effort is in N.m and converts both ways */
+/** @brief With a stall torque the effort is in N.m and converts both ways */
 TEST(ConversionsTest, EffortFraction_RatedConvertsAndRoundTrips) {
   EXPECT_DOUBLE_EQ(effort_to_fraction(1.0, 2.0), 0.5);
   EXPECT_DOUBLE_EQ(effort_to_fraction(-2.942, 2.942), -1.0);

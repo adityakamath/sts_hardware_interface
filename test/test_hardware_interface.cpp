@@ -2088,22 +2088,22 @@ TEST(HardwareInterfaceInitTest, ValidOverloadTorqueSucceeds) {
   }
 }
 
-/** @brief rated_torque must be a positive, finite number of N.m */
+/** @brief stall_torque must be a positive, finite number of N.m */
 TEST(HardwareInterfaceInitTest, InvalidRatedTorqueReturnsError) {
   for (const char * val : {"0", "-1.5", "nan", "inf", "not_a_number"}) {
     sts_hardware_interface::STSHardwareInterface hw;
     auto info = make_valid_effort_motor_info();
-    info.joints[0].parameters["rated_torque"] = val;
+    info.joints[0].parameters["stall_torque"] = val;
     EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR) << "value=\"" << val << "\" should fail";
   }
 }
 
-/** @brief A valid rated_torque succeeds */
+/** @brief A valid stall_torque succeeds */
 TEST(HardwareInterfaceInitTest, ValidRatedTorqueSucceeds) {
   for (const char * val : {"0.5", "2.942", "5.0"}) {
     sts_hardware_interface::STSHardwareInterface hw;
     auto info = make_valid_effort_motor_info();
-    info.joints[0].parameters["rated_torque"] = val;
+    info.joints[0].parameters["stall_torque"] = val;
     EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS) << "value=\"" << val << "\" should succeed";
   }
 }
@@ -2132,7 +2132,7 @@ TEST(HardwareInterfaceInitTest, MixedModelsAndModesOnOneBusSucceed) {
     joint.parameters["motor_id"] = spec.id;
     joint.parameters["operating_mode"] = spec.mode;
     if (std::string(spec.steps) != "") {joint.parameters["max_velocity_steps"] = spec.steps;}
-    joint.parameters["rated_torque"] = spec.torque;
+    joint.parameters["stall_torque"] = spec.torque;
     if (std::string(spec.protection) != "") {
       joint.parameters["protection_current"] = spec.protection;
     }
@@ -2147,13 +2147,13 @@ TEST(HardwareInterfaceInitTest, MixedModelsAndModesOnOneBusSucceed) {
 
 namespace
 {
-/// Activate a mock PWM motor with `rated_torque` (empty: unset), command `effort`, run one read(),
+/// Activate a mock PWM motor with `stall_torque` (empty: unset), command `effort`, run one read(),
 /// and return the effort state and the simulated velocity.
-std::pair<double, double> mock_pwm_effort_state(const std::string & rated_torque, double effort)
+std::pair<double, double> mock_pwm_effort_state(const std::string & stall_torque, double effort)
 {
   sts_hardware_interface::STSHardwareInterface hw;
   auto info = make_valid_effort_motor_info();
-  if (!rated_torque.empty()) {info.joints[0].parameters["rated_torque"] = rated_torque;}
+  if (!stall_torque.empty()) {info.joints[0].parameters["stall_torque"] = stall_torque;}
   EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
   auto state_ifaces = hw.on_export_state_interfaces();
   auto cmd_ifaces = hw.on_export_command_interfaces();
@@ -2179,7 +2179,7 @@ std::pair<double, double> mock_pwm_effort_state(const std::string & rated_torque
 }
 }  // namespace
 
-/** @brief With rated_torque the effort command and state are in N.m; without it they are fractions */
+/** @brief With stall_torque the effort command and state are in N.m; without it they are fractions */
 TEST(HardwareInterfaceEffortUnitsTest, EffortUnitsFollowRatedTorque) {
   // 1 N.m on a 2 N.m motor is half of full effort: the simulated velocity is the same as a 0.5
   // fraction command on a motor with no rating, and the effort state reads back in N.m.
