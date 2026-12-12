@@ -144,6 +144,24 @@ inline double fraction_to_effort(double fraction, double rated_torque)
 }
 
 /**
+ * @brief Describe a servo from the first five bytes of its memory table, for the log.
+ *
+ * Byte 0/1 are the firmware main/sub version and byte 3/4 the model number (low, high), as in the
+ * STS memory table (addresses 0-4). The model number is shown in hex and as main.sub, as the
+ * servo reports it; the table that maps it to a motor type and its ratings is the datasheet's, not
+ * this driver's.
+ */
+inline std::string describe_servo_identity(const uint8_t * bytes)
+{
+  const unsigned model = static_cast<unsigned>(bytes[3]) | (static_cast<unsigned>(bytes[4]) << 8);
+  char text[96];
+  std::snprintf(text, sizeof(text), "model 0x%04X (%u.%u), firmware %u.%u",
+    model, static_cast<unsigned>(bytes[3]), static_cast<unsigned>(bytes[4]),
+    static_cast<unsigned>(bytes[0]), static_cast<unsigned>(bytes[1]));
+  return text;
+}
+
+/**
  * @brief Clamp an acceleration command value to the valid protocol range [0, 254].
  */
 inline int clamp_acceleration(double accel_cmd)

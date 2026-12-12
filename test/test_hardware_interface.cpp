@@ -2088,34 +2088,6 @@ TEST(HardwareInterfaceInitTest, ValidOverloadTorqueSucceeds) {
   }
 }
 
-/** @brief Invalid torque limit returns error (0-1000 per mille) */
-TEST(HardwareInterfaceInitTest, InvalidTorqueLimitReturnsError) {
-  for (const char * val : {"-1", "1001", "not_a_number"}) {
-    sts_hardware_interface::STSHardwareInterface hw;
-    auto info = make_valid_single_motor_info();
-    info.joints[0].parameters["torque_limit"] = val;
-    EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR) << "value=\"" << val << "\" should fail";
-  }
-}
-
-/** @brief Valid torque limit succeeds in every operating mode */
-TEST(HardwareInterfaceInitTest, ValidTorqueLimitSucceeds) {
-  for (const char * val : {"0", "500", "1000"}) {
-    sts_hardware_interface::STSHardwareInterface servo;
-    auto position = make_valid_position_motor_info();
-    position.joints[0].parameters["torque_limit"] = val;
-    EXPECT_EQ(init_hw(servo, position), CallbackReturn::SUCCESS) << "mode 0 value " << val;
-    sts_hardware_interface::STSHardwareInterface velocity;
-    auto wheel = make_valid_single_motor_info();
-    wheel.joints[0].parameters["torque_limit"] = val;
-    EXPECT_EQ(init_hw(velocity, wheel), CallbackReturn::SUCCESS) << "mode 1 value " << val;
-    sts_hardware_interface::STSHardwareInterface pwm;
-    auto effort = make_valid_effort_motor_info();
-    effort.joints[0].parameters["torque_limit"] = val;
-    EXPECT_EQ(init_hw(pwm, effort), CallbackReturn::SUCCESS) << "mode 2 value " << val;
-  }
-}
-
 /** @brief rated_torque must be a positive, finite number of N.m */
 TEST(HardwareInterfaceInitTest, InvalidRatedTorqueReturnsError) {
   for (const char * val : {"0", "-1.5", "nan", "inf", "not_a_number"}) {
@@ -2146,11 +2118,12 @@ TEST(HardwareInterfaceInitTest, MixedModelsAndModesOnOneBusSucceed) {
   hardware_interface::HardwareInfo info{};
   info.hardware_parameters["serial_port"] = "/dev/ttyACM0";
   info.hardware_parameters["enable_mock_mode"] = "true";
+  // Three motor types on one bus: each joint carries its own speed, torque and protection specs.
   struct Spec {const char * name; const char * id; const char * mode; const char * steps;
-    const char * torque; const char * limit;};
+    const char * torque; const char * protection;};
   const Spec specs[] = {
-    {"slow_joint", "1", "0", "3072", "2.94", ""},
-    {"fast_joint", "2", "0", "5120", "4.9", "800"},
+    {"slow_joint", "1", "0", "3072", "2.94", "300"},
+    {"fast_joint", "2", "0", "5120", "4.9", "600"},
     {"effort_joint", "3", "2", "", "2.0", ""},
   };
   for (const auto & spec : specs) {
@@ -2160,7 +2133,9 @@ TEST(HardwareInterfaceInitTest, MixedModelsAndModesOnOneBusSucceed) {
     joint.parameters["operating_mode"] = spec.mode;
     if (std::string(spec.steps) != "") {joint.parameters["max_velocity_steps"] = spec.steps;}
     joint.parameters["rated_torque"] = spec.torque;
-    if (std::string(spec.limit) != "") {joint.parameters["torque_limit"] = spec.limit;}
+    if (std::string(spec.protection) != "") {
+      joint.parameters["protection_current"] = spec.protection;
+    }
     hardware_interface::InterfaceInfo iface{};
     iface.name = std::string(spec.mode) == "2" ? "effort" : "position";
     joint.command_interfaces.push_back(iface);

@@ -46,7 +46,7 @@ The STS Hardware Interface is a `ros2_control` SystemInterface plugin that conne
 
 **Key transitions:**
 - **on_init()** → parses URDF params; detects read-only joints (no `<command_interface>` entries → `torque=0`, excluded from all write loops); builds servo/velocity/PWM mode index groups
-- **on_configure()** → creates `/emergency_stop` service (even in mock mode); opens serial port; pings all motors; writes optional EEPROM params (PID coefficients, `protection_current`, `overload_torque`, `return_delay`, `deadband`, `internal_*` registers) per joint; writes each Mode 0 joint's `min_position`/`max_position` into the servo's angle-limit registers when they differ (see [Servo angle limits](#configuration-parameters))
+- **on_configure()** → creates `/emergency_stop` service (even in mock mode); opens serial port; pings all motors and logs each motor's model number and firmware version (read-only); writes optional EEPROM params (PID coefficients, `protection_current`, `overload_torque`, `return_delay`, `deadband`, `internal_*` registers) per joint; writes each Mode 0 joint's `min_position`/`max_position` into the servo's angle-limit registers when they differ (see [Servo angle limits](#configuration-parameters))
 - **on_configure()** → creates `/one_key_calibration` (`sts_hardware_interface/srv/OneKeyCalibration`) unconditionally — calibration is mode-agnostic
 - **on_activate()** → `InitMotor(motor_id, mode, torque)` per joint — commanded joints: `torque=1`; read-only joints: `torque=0`. With `hold_position_on_activate=true`, each commanded position-mode joint's `position` command is then seeded from the motor's real position (retried per motor; activation fails if a position cannot be read) so the servo holds still instead of moving to the initial 0.0 command
 - **Active cycle** → `read()` sends one SyncRead request for every motor's feedback block, then collects each motor's reply (7 state interfaces); the whole read is time-boxed by `read_cycle_budget_ms`, and a motor that is skipped keeps its last state; `write()` uses SyncWrite per mode group when `use_sync_write=true` and >1 joint/group, else individual writes; read-only joints excluded from all write groups
@@ -277,8 +277,7 @@ Configure these per `<joint>` in your URDF:
 | `max_velocity_steps` | int | 3400 | > 0 | Motor's maximum velocity in steps/s, model-dependent (Modes 0 and 1). Set per joint so different STS models can share a bus (STS3215: 3400, STS3032: 2900). Also sets the default for `max_velocity` below. |
 | `max_velocity` | double | derived from `max_velocity_steps` | > 0.0 | Max velocity limit (rad/s, Modes 0 and 1) |
 | `max_effort` | double | 1.0 | (0.0, 1.0] | Maximum allowed effort command (Mode 2 only). Limits command range without scaling. |
-| `rated_torque` | double | *(omit)* | > 0.0 | The motor's own maximum torque (N·m). With it the effort command and state are in N·m (command / rated_torque is the PWM fraction; state is load × rated_torque); without it they are fractions. |
-| `torque_limit` | int | *(omit)* | 0–1000 | Torque limit, per mille of the motor's own maximum, written to the EEPROM maximum (addr 16/17) and the live limit (addr 48/49). All modes. Omit to preserve the servo's values. |
+| `rated_torque` | double | *(omit)* | > 0.0 | The motor's own maximum (stall) torque at your supply voltage (N·m); not sent to the servo. With it the effort command and state are in N·m (command / rated_torque is the PWM fraction; state is load × rated_torque); without it they are fractions. |
 | `p_coefficient` | int | *(omit)* | 0–255 | P gain written to EEPROM at startup. Mode 0 → addr 21; Mode 1 → addr 37; Mode 2: ignored. Omit to preserve existing EEPROM value. |
 | `d_coefficient` | int | *(omit)* | 0–255 | D gain written to EEPROM at startup. Mode 0 → addr 22 only; Mode 1 and 2: ignored. Omit to preserve existing EEPROM value. |
 | `i_coefficient` | int | *(omit)* | 0–255 | I gain written to EEPROM at startup. Mode 0 → addr 23; Mode 1 → addr 39; Mode 2: ignored. Omit to preserve existing EEPROM value. |
@@ -723,7 +722,6 @@ test/
 | `p_coefficient` / `d_coefficient` / `i_coefficient` | Out-of-range [0–255], non-integer strings → `RETURN_ERROR`; `d_coefficient` ignored (not rejected) outside Mode 0; all three ignored (not rejected) in Mode 2 |
 | `protection_current` | Out-of-range [0–65535], non-integer strings → `RETURN_ERROR` |
 | `overload_torque` / `return_delay` | Out-of-range [0–254], non-integer strings → `RETURN_ERROR` |
-| `torque_limit` | Non-integer strings or values outside 0–1000 → `RETURN_ERROR` |
 | `rated_torque` | Non-number, non-finite or non-positive values → `RETURN_ERROR` |
 | `deadband` | Out-of-range [0–255], non-integer strings → `RETURN_ERROR`; ignored (not rejected) outside Mode 0 |
 | Readonly joints | Joint with zero `<command_interface>` entries → `RETURN_SUCCESS`; exports state interfaces but no command interfaces; excluded from write loops |

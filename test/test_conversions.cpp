@@ -356,6 +356,18 @@ TEST(ConversionsTest, DecodeServoError_UnknownBit_Surfaced) {
   EXPECT_EQ(decode_servo_error((1 << 0) | (1 << 1)), "voltage error, unknown bits 0x02");
 }
 
+/** @brief Servo identity: model number from bytes 3/4 (low, high), firmware from bytes 0/1 */
+TEST(ConversionsTest, DescribeServoIdentity_ShowsModelAndFirmware) {
+  const uint8_t bytes[5] = {3, 10, 0, 9, 3};
+  EXPECT_EQ(describe_servo_identity(bytes), "model 0x0309 (9.3), firmware 3.10");
+}
+
+/** @brief Servo identity: the high byte is the upper half of the model number */
+TEST(ConversionsTest, DescribeServoIdentity_HighByteIsUpperHalf) {
+  const uint8_t bytes[5] = {0, 0, 0, 0x10, 0x20};
+  EXPECT_EQ(describe_servo_identity(bytes), "model 0x2010 (16.32), firmware 0.0");
+}
+
 int main(int argc, char ** argv)
 {
   testing::InitGoogleTest(&argc, argv);

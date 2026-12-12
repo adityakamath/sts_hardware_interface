@@ -66,14 +66,6 @@ STSHardwareInterface::eeprom_specs()
       [](SMS_STS & s, int id, int, int v) { return s.WriteKAcc(id, static_cast<u8>(v)); }},
     {EEPROM_INTERNAL_CONTROL_PERIOD, "internal_control_period", 1, 254, kAllModes, "WriteDTS",  // addr 81
       [](SMS_STS & s, int id, int, int v) { return s.WriteDTS(id, static_cast<u8>(v)); }},
-    // Torque limit, per motor so motors of different strength can share a bus: 0-1000 per mille of
-    // the motor's own maximum. Written to the EEPROM maximum (addr 16/17, kept across power cycles)
-    // and to the live limit (addr 48/49), which the EEPROM value only seeds at power-up.
-    {EEPROM_TORQUE_LIMIT, "torque_limit", 0, 1000, kAllModes, "WriteMaxTorque/WriteTorqueLimit",
-      [](SMS_STS & s, int id, int, int v) {
-        const int r = s.WriteMaxTorque(static_cast<u8>(id), static_cast<u16>(v));
-        return r != 1 ? r : s.WriteTorqueLimit(static_cast<u8>(id), static_cast<u16>(v));
-      }},
   }};
   return specs;
 }
@@ -737,6 +729,22 @@ hardware_interface::CallbackReturn STSHardwareInterface::on_configure(
     }
     RCLCPP_INFO(logger_, "Motor %d (joint '%s') responded to ping",
       joints_[i].motor_id, joints_[i].name.c_str());
+
+    // Read-only identification, so a motor of another model on a shared bus is noticed: the
+    // firmware version (addr 0/1) and the model number (addr 3/4). Nothing is written, and a
+    // failed read only warns. Use it to check that the specs typed for this joint (max_velocity_steps,
+    // rated_torque, protection_current) belong to the motor that is actually fitted.
+    uint8_t identity[SMS_STS_MODEL_H + 1] = {};
+    if (servo_->Read(static_cast<u8>(joints_[i].motor_id), 0, identity, sizeof(identity)) ==
+      static_cast<int>(sizeof(identity)))
+    {
+      RCLCPP_INFO(logger_, "Motor %d (joint '%s'): %s",
+        joints_[i].motor_id, joints_[i].name.c_str(),
+        conversions::describe_servo_identity(identity).c_str());
+    } else {
+      RCLCPP_WARN(logger_, "Motor %d (joint '%s'): could not read the model number",
+        joints_[i].motor_id, joints_[i].name.c_str());
+    }
   }
 
   // Write the optional per-joint EEPROM settings (only those set in the URDF). on_init() has
