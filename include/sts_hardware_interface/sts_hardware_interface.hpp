@@ -283,7 +283,6 @@ private:
     bool has_velocity_limits = false;
     double effort_max = 1.0;
     bool has_effort_limits = false;
-    double stall_torque = 0.0;                 // N.m, the motor's own maximum; 0 = effort is a fraction
     int position_center = conversions::STS_DEFAULT_CENTER;  // Raw step for 0 rad
     int max_velocity_steps = DEFAULT_MAX_VELOCITY_STEPS;    // Motor max velocity, steps/s (model-dependent)
     std::optional<double> initial_position;                 // Mode 0 only (rad): initial position command; unset = 0.0

@@ -399,24 +399,6 @@ hardware_interface::CallbackReturn STSHardwareInterface::on_init(
       joints_[i].has_effort_limits = true;
     }
 
-    // stall_torque (N.m): this motor's own maximum torque. Per joint, so STS motors of different
-    // strength can share a bus and one controller. With it the effort command and state are in
-    // N.m; without it they stay a fraction of full PWM / load.
-    if (joint.parameters.count("stall_torque")) {
-      try {
-        joints_[i].stall_torque = std::stod(joint.parameters.at("stall_torque"));
-      } catch (const std::exception &) {
-        RCLCPP_ERROR(logger_, "Joint '%s': Invalid stall_torque value: '%s' (must be a valid number)",
-          joint.name.c_str(), joint.parameters.at("stall_torque").c_str());
-        return hardware_interface::CallbackReturn::ERROR;
-      }
-      if (!(joints_[i].stall_torque > 0.0) || !std::isfinite(joints_[i].stall_torque)) {
-        RCLCPP_ERROR(logger_, "Joint '%s': stall_torque must be a positive number of N.m (got %.3f)",
-          joint.name.c_str(), joints_[i].stall_torque);
-        return hardware_interface::CallbackReturn::ERROR;
-      }
-    }
-
     // A joint with no command interfaces is readonly: torque disabled at activation,
     // excluded from all write loops, state still read every cycle.
     joints_[i].readonly = joint.command_interfaces.empty();
@@ -733,7 +715,7 @@ hardware_interface::CallbackReturn STSHardwareInterface::on_configure(
     // Read-only identification, so a motor of another model on a shared bus is noticed: the
     // firmware version (addr 0/1) and the model number (addr 3/4). Nothing is written, and a
     // failed read only warns. Use it to check that the specs typed for this joint (max_velocity_steps,
-    // stall_torque, protection_current) belong to the motor that is actually fitted.
+    // protection_current) belong to the motor that is actually fitted.
     uint8_t identity[SMS_STS_MODEL_H + 1] = {};
     if (servo_->Read(static_cast<u8>(joints_[i].motor_id), 0, identity, sizeof(identity)) ==
       static_cast<int>(sizeof(identity)))
@@ -1009,8 +991,7 @@ hardware_interface::return_type STSHardwareInterface::read(
           break;
         case MODE_PWM:
           // Simulate PWM as torque control
-          put_state(ST_VELOCITY, i,
-            conversions::effort_to_fraction(cmd_val(CMD_EFFORT, i), joints_[i].stall_torque) * 10.0);
+          put_state(ST_VELOCITY, i, cmd_val(CMD_EFFORT, i) * 10.0);
           put_state(ST_POSITION, i, state_val(ST_POSITION, i) + (state_val(ST_VELOCITY, i) * dt));
           break;
       }
@@ -1019,19 +1000,18 @@ hardware_interface::return_type STSHardwareInterface::read(
       double simulated_load_percentage = state_val(ST_VELOCITY, i) / (joints_[i].max_velocity_steps * conversions::STEPS_TO_RAD) * 100.0;
       simulated_load_percentage = std::clamp(simulated_load_percentage, -100.0, 100.0);
       // Motor load is absolute - doesn't depend on max_effort limit
-      const double simulated_load = simulated_load_percentage / 100.0;
-      put_state(ST_EFFORT, i, conversions::fraction_to_effort(simulated_load, joints_[i].stall_torque));
+      put_state(ST_EFFORT, i, simulated_load_percentage / 100.0);
 
       // Simulate voltage (STS3215 nominal: 12V, range: 10-14V under load)
-      double voltage_drop = std::abs(simulated_load) * 0.5;  // Up to 0.5V drop at max load
+      double voltage_drop = std::abs(state_val(ST_EFFORT, i)) * 0.5;  // Up to 0.5V drop at max load
       put_state(ST_VOLTAGE, i, 12.0 - voltage_drop);
 
       // Simulate temperature (ambient ~25°C + heating from load/velocity)
-      double thermal_load = std::abs(state_val(ST_VELOCITY, i)) * 2.0 + std::abs(simulated_load) * 5.0;
+      double thermal_load = std::abs(state_val(ST_VELOCITY, i)) * 2.0 + std::abs(state_val(ST_EFFORT, i)) * 5.0;
       put_state(ST_TEMPERATURE, i, 25.0 + thermal_load);
 
       // Simulate current (proportional to effort: ~0-1000mA at full load)
-      put_state(ST_CURRENT, i, std::abs(simulated_load) * 1.0);  // ~1A at max effort
+      put_state(ST_CURRENT, i, std::abs(state_val(ST_EFFORT, i)) * 1.0);  // ~1A at max effort
 
       // Update is_moving state
       put_state(ST_IS_MOVING, i, (std::abs(state_val(ST_VELOCITY, i)) > 0.01) ? 1.0 : 0.0);
@@ -1143,7 +1123,7 @@ hardware_interface::return_type STSHardwareInterface::read(
     // Convert load percentage to effort: (-100% to 100%) -> (-1.0 to 1.0)
     // Motor load is absolute - doesn't depend on max_effort limit
     double load_percentage = raw_load * LOAD_SCALE;  // 0.1 units per percent
-    put_state(ST_EFFORT, i, conversions::fraction_to_effort(load_percentage / 100.0, joints_[i].stall_torque));
+    put_state(ST_EFFORT, i, load_percentage / 100.0);
 
     int raw_voltage = feedback[SMS_STS_PRESENT_VOLTAGE - SMS_STS_PRESENT_POSITION_L];
     put_state(ST_VOLTAGE, i, static_cast<double>(raw_voltage) * VOLTAGE_SCALE);
@@ -1381,9 +1361,7 @@ hardware_interface::return_type STSHardwareInterface::write(
       for (size_t j = 0; j < pwm_motor_indices_.size(); ++j) {
         size_t idx = pwm_motor_indices_[j];
         pwm_sync_pwm_values_[j] = conversions::effort_to_raw_pwm(
-          conversions::normalize_effort(
-            conversions::effort_to_fraction(cmd_val(CMD_EFFORT, idx), joints_[idx].stall_torque),
-            joints_[idx].effort_max, joints_[idx].has_effort_limits));
+          conversions::normalize_effort(cmd_val(CMD_EFFORT, idx), joints_[idx].effort_max, joints_[idx].has_effort_limits));
       }
 
       servo_->SyncWritePwm(pwm_sync_ids_.data(), pwm_sync_ids_.size(), pwm_sync_pwm_values_.data());
@@ -1392,9 +1370,7 @@ hardware_interface::return_type STSHardwareInterface::write(
       // Individual writes for single PWM motor or when SyncWrite disabled
       for (size_t idx : pwm_motor_indices_) {
         int raw_pwm = conversions::effort_to_raw_pwm(
-          conversions::normalize_effort(
-            conversions::effort_to_fraction(cmd_val(CMD_EFFORT, idx), joints_[idx].stall_torque),
-            joints_[idx].effort_max, joints_[idx].has_effort_limits));
+          conversions::normalize_effort(cmd_val(CMD_EFFORT, idx), joints_[idx].effort_max, joints_[idx].has_effort_limits));
         if (auto r = check_write(servo_->WritePwm(joints_[idx].motor_id, raw_pwm), idx, "PWM"); r.has_value()) {
           return hardware_interface::return_type::ERROR;
         }

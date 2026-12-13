@@ -277,7 +277,6 @@ Configure these per `<joint>` in your URDF:
 | `max_velocity_steps` | int | 3400 | > 0 | Motor's maximum velocity in steps/s, model-dependent (Modes 0 and 1). Set per joint so different STS models can share a bus (STS3215: 3400, STS3032: 2900). Also sets the default for `max_velocity` below. |
 | `max_velocity` | double | derived from `max_velocity_steps` | > 0.0 | Max velocity limit (rad/s, Modes 0 and 1) |
 | `max_effort` | double | 1.0 | (0.0, 1.0] | Maximum allowed effort command (Mode 2 only). Limits command range without scaling. |
-| `stall_torque` | double | *(omit)* | > 0.0 | The motor's own maximum (stall) torque at your supply voltage (N·m); not sent to the servo. With it the effort command and state are in N·m (command / stall_torque is the PWM fraction; state is load × stall_torque); without it they are fractions. |
 | `p_coefficient` | int | *(omit)* | 0–255 | P gain written to EEPROM at startup. Mode 0 → addr 21; Mode 1 → addr 37; Mode 2: ignored. Omit to preserve existing EEPROM value. |
 | `d_coefficient` | int | *(omit)* | 0–255 | D gain written to EEPROM at startup. Mode 0 → addr 22 only; Mode 1 and 2: ignored. Omit to preserve existing EEPROM value. |
 | `i_coefficient` | int | *(omit)* | 0–255 | I gain written to EEPROM at startup. Mode 0 → addr 23; Mode 1 → addr 39; Mode 2: ignored. Omit to preserve existing EEPROM value. |
@@ -722,7 +721,6 @@ test/
 | `p_coefficient` / `d_coefficient` / `i_coefficient` | Out-of-range [0–255], non-integer strings → `RETURN_ERROR`; `d_coefficient` ignored (not rejected) outside Mode 0; all three ignored (not rejected) in Mode 2 |
 | `protection_current` | Out-of-range [0–65535], non-integer strings → `RETURN_ERROR` |
 | `overload_torque` / `return_delay` | Out-of-range [0–254], non-integer strings → `RETURN_ERROR` |
-| `stall_torque` | Non-number, non-finite or non-positive values → `RETURN_ERROR` |
 | `deadband` | Out-of-range [0–255], non-integer strings → `RETURN_ERROR`; ignored (not rejected) outside Mode 0 |
 | Readonly joints | Joint with zero `<command_interface>` entries → `RETURN_SUCCESS`; exports state interfaces but no command interfaces; excluded from write loops |
 

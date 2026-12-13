@@ -124,26 +124,6 @@ inline int effort_to_raw_pwm(double effort)
 }
 
 /**
- * @brief Convert an effort command to the normalized PWM fraction [-1.0, +1.0].
- *
- * stall_torque is the motor's own maximum torque in N.m. With it the effort command is in N.m and
- * becomes effort / stall_torque; without it (<= 0) the effort already is that fraction.
- */
-inline double effort_to_fraction(double effort, double stall_torque)
-{
-  return stall_torque > 0.0 ? effort / stall_torque : effort;
-}
-
-/**
- * @brief Convert a motor load fraction [-1.0, +1.0] to the effort state: N.m when the motor's
- * stall_torque is known (> 0), otherwise the fraction itself.
- */
-inline double fraction_to_effort(double fraction, double stall_torque)
-{
-  return stall_torque > 0.0 ? fraction * stall_torque : fraction;
-}
-
-/**
  * @brief Describe a servo from the first five bytes of its memory table, for the log.
  *
  * Byte 0/1 are the firmware main/sub version and byte 3/4 the model number (low, high), as in the

@@ -183,8 +183,7 @@ This node is recommended for all robots using STS motors to ensure safe operatio
 | `initial_position` | double | *(omit → 0.0)* | Where the joint is sent at startup, in radians (Mode 0 only; ignored with a warning in Modes 1 and 2). Checked against `min_position`/`max_position` when those are set; an invalid value stops the interface from starting. Mock mode starts here too. Omit to send it to 0.0. |
 | `max_velocity_steps` | int | 3400 | Motor's max velocity in steps/s, model-dependent (Modes 0 and 1). Set per joint so different STS models can share a bus (STS3215: 3400, STS3032: 2900, STS3235: 3400); for a geared variant, steps/s = rpm × 4096 / 60. Joints on one bus may also use different `operating_mode` values. Also sets the default for `max_velocity` below. |
 | `max_velocity` | double | derived from `max_velocity_steps` | Max velocity limit (rad/s, Modes 0 and 1, optional) |
-| `max_effort` | double | 1.0 | Maximum allowed effort command ((0.0, 1.0], Mode 2 only). Safety limiter that restricts command range without scaling. It stays a fraction of full PWM, also when `stall_torque` is set (the command is converted first, then limited). |
-| `stall_torque` | double | *(omit)* | The motor's stall torque in N·m (> 0), per joint: the datasheet's **stall** torque at your supply voltage (for example 2.942 for an STS3215 at 12 V), not the lower "rated" (continuous) torque. It is not a limit sent to the servo so STS motors of different strength can share a bus and one controller. With it the `effort` command is in N·m (the PWM fraction is `effort / stall_torque`) and the `effort` state is the load times `stall_torque`; without it both stay fractions of full PWM / load. `max_effort` remains a fraction. |
+| `max_effort` | double | 1.0 | Maximum allowed effort command ((0.0, 1.0], Mode 2 only). Safety limiter that restricts command range without scaling. |
 | `p_coefficient` | int | *(omit)* | Proportional gain written to servo EEPROM on startup (0–255). Mode 0 → position P (addr 21); Mode 1 → velocity P (addr 37); Mode 2 → ignored. Omit to preserve existing EEPROM value. |
 | `d_coefficient` | int | *(omit)* | Derivative gain written to servo EEPROM on startup (0–255). Mode 0 only → position D (addr 22); Mode 1/2 → ignored (velocity controller is PI only). Omit to preserve existing EEPROM value. |
 | `i_coefficient` | int | *(omit)* | Integral gain written to servo EEPROM on startup (0–255). Mode 0 → position I (addr 23); Mode 1 → velocity I (addr 39); Mode 2 → ignored. Omit to preserve existing EEPROM value. |
@@ -199,16 +198,15 @@ This node is recommended for all robots using STS motors to ensure safe operatio
 
 ### Mixed motor types on one bus
 
-All STS motors (STS3215, STS3235, STS3250 and others) speak the same protocol and share one register map, so different models can sit on one bus. Everything that depends on the motor is a per-joint parameter: `max_velocity_steps`, `stall_torque`, `p_coefficient`/`d_coefficient`/`i_coefficient`, `protection_current`, `overload_torque`, `position_center_steps` and `operating_mode`. The interface does not look the specs up: you type them per joint from the datasheet of the motor you fitted, at your supply voltage.
+All STS motors (STS3215, STS3235, STS3250 and others) speak the same protocol and share one register map, so different models can sit on one bus. Everything that depends on the motor is a per-joint parameter: `max_velocity_steps`, `p_coefficient`/`d_coefficient`/`i_coefficient`, `protection_current`, `overload_torque`, `position_center_steps` and `operating_mode`. The interface does not look the specs up: you type them per joint from the datasheet of the motor you fitted, at your supply voltage.
 
 | Spec on the datasheet | Parameter | Conversion |
 |---|---|---|
 | No-load speed (rpm, or seconds per 60°) | `max_velocity_steps` | steps/s = rpm × 4096 / 60 = 682.7 / (seconds per 60°). It caps every speed command, in position mode too |
-| Stall torque (kg·cm) | `stall_torque` | N·m = kg·cm × 0.0981. Converts the effort command and the load reading to N·m; it is not sent to the servo |
 | Stall current (A) | `protection_current` | units = amps / 0.0065. The servo cuts its own torque above it |
 | (a load threshold you choose) | `overload_torque` | 0–254, percent of load; the servo's own overload protection |
 
-Examples at 12 V, from the manufacturer's tables (check your exact part: gear-ratio variants of one model differ):
+The torque is not a parameter: the interface never sets or limits it. The stall and rated torque below only tell the models apart and show what each can hold. Examples at 12 V, from the manufacturer's tables (check your exact part: gear-ratio variants of one model differ):
 
 | Motor | Stall torque | Rated (continuous) torque | No-load speed | Stall current |
 |---|---|---|---|---|
@@ -218,7 +216,7 @@ Examples at 12 V, from the manufacturer's tables (check your exact part: gear-ra
 
 The stall torque is a peak, not a continuous rating. Keep the torque that a joint must hold against gravity well below the rated (continuous) torque of its motor, and rely on `protection_current` and `overload_torque` as the servo-side overload guard.
 
-At startup the interface reads each motor's model number and firmware version after the ping (read-only, nothing is written) and logs them, for example `Motor 3 (joint 'elbow_flex_joint'): model 0x0309 (9.3), firmware 3.10`. Use it to check that the specs typed for a joint belong to the motor that is fitted: a joint whose log line shows another model than its neighbours is the one to check. The model number does not distinguish every gear-ratio variant of a motor, so the specs always come from your configuration.
+At startup the interface reads each motor's model number and firmware version after the ping (read-only, nothing is written) and logs them, for example `Motor 3 (joint 'elbow_flex_joint'): model 0x0309 (9.3), firmware 3.10`. Use it, with the table above, to check that the specs typed for a joint belong to the motor that is fitted: a joint whose log line shows another model than its neighbours is the one to check. The model number does not distinguish every gear-ratio variant of a motor, so the specs always come from your configuration.
 
 **Servo angle limits:** At startup, each Mode 0 joint that sets `min_position`/`max_position` also has them written to the servo as its own limits, replacing any left by another tool (for example a LeRobot calibration), which can stop a joint short of its range without any error. Restart the hardware interface after `/one_key_calibration`. Details are in [design.md](docs/design.md#configuration-parameters).
 

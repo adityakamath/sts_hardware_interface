@@ -2088,43 +2088,23 @@ TEST(HardwareInterfaceInitTest, ValidOverloadTorqueSucceeds) {
   }
 }
 
-/** @brief stall_torque must be a positive, finite number of N.m */
-TEST(HardwareInterfaceInitTest, InvalidRatedTorqueReturnsError) {
-  for (const char * val : {"0", "-1.5", "nan", "inf", "not_a_number"}) {
-    sts_hardware_interface::STSHardwareInterface hw;
-    auto info = make_valid_effort_motor_info();
-    info.joints[0].parameters["stall_torque"] = val;
-    EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR) << "value=\"" << val << "\" should fail";
-  }
-}
-
-/** @brief A valid stall_torque succeeds */
-TEST(HardwareInterfaceInitTest, ValidRatedTorqueSucceeds) {
-  for (const char * val : {"0.5", "2.942", "5.0"}) {
-    sts_hardware_interface::STSHardwareInterface hw;
-    auto info = make_valid_effort_motor_info();
-    info.joints[0].parameters["stall_torque"] = val;
-    EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS) << "value=\"" << val << "\" should succeed";
-  }
-}
-
 /**
- * @brief Different STS models and operating modes on one bus, each with its own speed and torque
+ * @brief Different STS models and operating modes on one bus, each with its own speed and protection
  *
- * Joint 1: position mode, 3072 steps/s (45 rpm), 2.94 N.m. Joint 2: position mode, 5120 steps/s
- * (75 rpm), 4.9 N.m, torque limit 800. Joint 3: effort mode, 2.0 N.m. All three share one bus.
+ * Joint 1: position mode, 3072 steps/s (45 rpm). Joint 2: position mode, 5120 steps/s (75 rpm).
+ * Joint 3: effort mode. All three share one bus.
  */
 TEST(HardwareInterfaceInitTest, MixedModelsAndModesOnOneBusSucceed) {
   hardware_interface::HardwareInfo info{};
   info.hardware_parameters["serial_port"] = "/dev/ttyACM0";
   info.hardware_parameters["enable_mock_mode"] = "true";
-  // Three motor types on one bus: each joint carries its own speed, torque and protection specs.
+  // Three motor types on one bus: each joint carries its own speed and protection specs.
   struct Spec {const char * name; const char * id; const char * mode; const char * steps;
-    const char * torque; const char * protection;};
+    const char * protection;};
   const Spec specs[] = {
-    {"slow_joint", "1", "0", "3072", "2.94", "300"},
-    {"fast_joint", "2", "0", "5120", "4.9", "600"},
-    {"effort_joint", "3", "2", "", "2.0", ""},
+    {"slow_joint", "1", "0", "3072", "300"},
+    {"fast_joint", "2", "0", "5120", "600"},
+    {"effort_joint", "3", "2", "", ""},
   };
   for (const auto & spec : specs) {
     hardware_interface::ComponentInfo joint{};
@@ -2132,7 +2112,6 @@ TEST(HardwareInterfaceInitTest, MixedModelsAndModesOnOneBusSucceed) {
     joint.parameters["motor_id"] = spec.id;
     joint.parameters["operating_mode"] = spec.mode;
     if (std::string(spec.steps) != "") {joint.parameters["max_velocity_steps"] = spec.steps;}
-    joint.parameters["stall_torque"] = spec.torque;
     if (std::string(spec.protection) != "") {
       joint.parameters["protection_current"] = spec.protection;
     }
@@ -2143,50 +2122,6 @@ TEST(HardwareInterfaceInitTest, MixedModelsAndModesOnOneBusSucceed) {
   }
   sts_hardware_interface::STSHardwareInterface hw;
   EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
-}
-
-namespace
-{
-/// Activate a mock PWM motor with `stall_torque` (empty: unset), command `effort`, run one read(),
-/// and return the effort state and the simulated velocity.
-std::pair<double, double> mock_pwm_effort_state(const std::string & stall_torque, double effort)
-{
-  sts_hardware_interface::STSHardwareInterface hw;
-  auto info = make_valid_effort_motor_info();
-  if (!stall_torque.empty()) {info.joints[0].parameters["stall_torque"] = stall_torque;}
-  EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
-  auto state_ifaces = hw.on_export_state_interfaces();
-  auto cmd_ifaces = hw.on_export_command_interfaces();
-  rclcpp_lifecycle::State unconfigured(
-    lifecycle_msgs::msg::State::PRIMARY_STATE_UNCONFIGURED, "unconfigured");
-  rclcpp_lifecycle::State inactive(
-    lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE, "inactive");
-  EXPECT_EQ(hw.on_configure(unconfigured), CallbackReturn::SUCCESS);
-  EXPECT_EQ(hw.on_activate(inactive), CallbackReturn::SUCCESS);
-  for (auto & iface : cmd_ifaces) {
-    if (iface->get_interface_name() == "effort") {(void)iface->set_value(effort);}
-  }
-  rclcpp::Time t(0, 0, RCL_ROS_TIME);
-  rclcpp::Duration d(0, 0);
-  hw.read(t, d);
-  double effort_state = -1.0;
-  double velocity_state = -1.0;
-  for (auto & iface : state_ifaces) {
-    if (iface->get_interface_name() == "effort") {(void)iface->get_value(effort_state, true);}
-    if (iface->get_interface_name() == "velocity") {(void)iface->get_value(velocity_state, true);}
-  }
-  return {effort_state, velocity_state};
-}
-}  // namespace
-
-/** @brief With stall_torque the effort command and state are in N.m; without it they are fractions */
-TEST(HardwareInterfaceEffortUnitsTest, EffortUnitsFollowRatedTorque) {
-  // 1 N.m on a 2 N.m motor is half of full effort: the simulated velocity is the same as a 0.5
-  // fraction command on a motor with no rating, and the effort state reads back in N.m.
-  const auto [unrated_effort, unrated_velocity] = mock_pwm_effort_state("", 0.5);
-  const auto [rated_effort, rated_velocity] = mock_pwm_effort_state("2.0", 1.0);
-  EXPECT_NEAR(rated_velocity, unrated_velocity, 1e-9);
-  EXPECT_NEAR(rated_effort, 2.0 * unrated_effort, 1e-9);
 }
 
 /** @brief Invalid return delay returns error */
