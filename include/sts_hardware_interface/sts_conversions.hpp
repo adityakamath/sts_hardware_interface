@@ -71,6 +71,24 @@ inline std::pair<int, int> position_limits_to_raw(
 }
 
 /**
+ * @brief Shortest signed angle (rad) from `previous` to `current`, wrapped into [-π, π].
+ *
+ * Position feedback is single-turn and repeats every revolution; summing this delta over
+ * consecutive readings gives a multi-turn position. Assumes less than half a turn between two
+ * readings, otherwise a real rotation aliases to the short way round.
+ */
+inline double shortest_angle_delta(double previous, double current)
+{
+  double delta = current - previous;
+  if (delta > M_PI) {
+    delta -= 2.0 * M_PI;
+  } else if (delta < -M_PI) {
+    delta += 2.0 * M_PI;
+  }
+  return delta;
+}
+
+/**
  * @brief Convert raw velocity (steps/s) to rad/s with sign inversion.
  *
  * Motor positive direction is clockwise; ROS 2 uses counter-clockwise positive.
