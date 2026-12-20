@@ -19,9 +19,12 @@ jobs:
         with:
           submodules: recursive
 
+      # The ros:<distro> image can be older than the apt repo. Installing a newer rclcpp next to
+      # the image's older rcl fails to link (undefined rcl_* symbols), so upgrade the image first.
       - name: Install clang-tidy
         run: |
           apt-get update
+          apt-get upgrade -y
           apt-get install -y clang clang-tidy
 
       - name: Install ROS 2 dependencies
@@ -128,9 +131,11 @@ jobs:
           submodules: recursive
           path: src/sts_hardware_interface
 
+      # Upgrade the image first: it can be older than the apt repo, and a newer rclcpp next to the
+      # image's older rcl fails to link (see the lint job).
       - name: Install ROS dependencies
         run: |
-          apt-get update && apt-get install -y --no-install-recommends \
+          apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \
             ros-${{ matrix.ros_distro }}-ament-cmake-gtest \
             ros-${{ matrix.ros_distro }}-ament-lint-auto \
             ros-${{ matrix.ros_distro }}-ament-lint-common \
