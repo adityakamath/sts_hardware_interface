@@ -402,7 +402,7 @@ The hardware interface creates a ROS 2 node and service server during `on_config
 1. Broadcasts a velocity-zero command (`WriteSpe`) to ALL motors (ID 0xFE) with maximum deceleration (acceleration=254)
 2. **Disables torque on all motors** - motors can be freely moved by hand during emergency stop
 3. Blocks all subsequent write commands until released
-4. On release: **Re-enables torque** and resumes normal operation
+4. On release: sets each servo's goal to its present position, **re-enables torque**, then holds each joint at its present position until the controller's command is near it (see "Holding the pose after a release") and resumes normal operation
 5. Emergency stop state persists until explicit release
 
 **Mock mode:**
@@ -416,13 +416,35 @@ The hardware interface creates a ROS 2 node and service server during `on_config
 
 Motor torque is managed as follows:
 - **Enabled during:** Normal operation (after `on_activate()`) — commanded joints only
-- **Disabled during:** Emergency stop, deactivation (`on_deactivate()`), cleanup (`on_cleanup()`), shutdown (`on_shutdown()`), and error states (`on_error()`)
+- **Disabled during:** Emergency stop, deactivation (`on_deactivate()`), cleanup (`on_cleanup()`), shutdown (`on_shutdown()`), error states (`on_error()`), and SIGHUP or a crash signal (see "Torque-off when the process dies")
 - **Readonly joints:** Torque is never enabled — not on activation, not after emergency stop release. `on_deactivate()` still sends `EnableTorque(id, 0)` which is a harmless no-op.
 - **Purpose:** Disabling torque makes motors freely movable by hand, enabling safe manual intervention during emergency stops or when the system is not operational
 
 **Note:** The broadcast uses a velocity-zero command, which the STS protocol applies regardless of the motor's configured operating mode. The error handler (`on_error`) uses per-motor mode-specific stop commands instead.
 
 **Important:** Emergency stop is NOT per-joint - it affects all motors on the bus simultaneously in both real and mock modes.
+
+### Holding the pose after a release
+
+A controller keeps its old command during an emergency stop, and a servo keeps its old goal register. The arm can also move while the torque is off (sag, or by hand). Turning the torque on would pull the arm toward the old goal. At the release, `write()` therefore does this on real hardware:
+
+1. For every non-readonly servo joint it writes goal = present position (`WritePosEx` at 0.5 rad/s, with the commanded acceleration). If one write fails, it logs an error and stays in the emergency stop; the next write cycle tries again.
+2. It re-enables the torque (commanded joints only).
+3. `EstopHold` (`estop_hold.hpp`, no ROS) holds every joint: the position written to the servo is the present position until the controller's command is within `kEstopHoldTolerance` (0.035 rad, about 2°) of it. Each joint ends its own hold. A NaN command never ends it. After that the command passes through as usual, with the joint limits applied.
+
+Mock mode is unchanged: it already sets the command to the present position during the stop. The controllers themselves still hold their old command; `so_arm_ros2`'s `teleop_manager_node` switches them off and on around the stop.
+
+### Serial port lock
+
+`on_configure()` takes an exclusive advisory lock (`flock(LOCK_EX | LOCK_NB)`) on a separate read-only file descriptor of the serial port (`port_lock.hpp`). A second driver, in the same or another process, is refused with `Serial port not available: <port> is in use by another process`, instead of two processes talking on one bus. The kernel drops the lock when the process dies, also on SIGKILL, and `on_cleanup()` releases it after the port is closed. The lock is advisory: a program that does not call `flock` (a terminal program, STSLab) can still open the port. It is a no-op on Windows.
+
+### Torque-off when the process dies
+
+The torque-enable register (address 40) is servo RAM, and the SDK register map has no host-timeout register, so a servo keeps its torque when the host stops talking. The lifecycle callbacks switch it off, but only if they run. SIGINT and SIGTERM end `ros2_control_node` through rclcpp, which runs them. SIGHUP, SIGQUIT and the crash signals do not, and `crash_torque_off.hpp` covers those: after the port opens, `on_configure()` arms a handler for SIGHUP, SIGQUIT, SIGILL, SIGABRT, SIGBUS, SIGFPE and SIGSEGV. `attempt_error_recovery()` arms it again after it reopens the port, because the file descriptor changes, and `on_cleanup()` and `on_shutdown()` disarm it before the port closes.
+
+The handler calls only async-signal-safe functions. It writes the prebuilt frames `FF FF <id> 04 03 28 00 <checksum>` for every configured motor, each twice (a crash in the middle of a normal write leaves half a frame on the bus, which can swallow the first copy), drains the port with a one-second alarm as the timeout, restores the previous action and raises the signal again, so the process ends the way it would have. An action that was `SIG_IGN` is left alone (SIGHUP under `nohup`). The SDK keeps its port handle protected, so the driver reads it through a small derived class.
+
+It is tested with a pipe (`test_crash_torque_off`) and in a real `ros2_control_node` against a pseudo-terminal, not yet on a servo. It does not cover SIGKILL, power loss, a USB drop or a hung driver: nothing can run then.
 
 ### Automatic Error Recovery
 

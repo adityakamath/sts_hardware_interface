@@ -79,6 +79,10 @@ ros2 service call /emergency_stop std_srvs/srv/SetBool "{data: false}"
 
 Activating stops all motors immediately and disables torque.
 
+Releasing turns the torque back on without a jump. The driver first sets each servo's goal to its present position, so an arm that sagged or that you moved by hand stays where it is. It then holds each joint at its present position until the controller's position command is within about 2° (0.035 rad) of it, and only then follows the command. If a servo does not accept the goal, the driver stays in the emergency stop, logs an error and tries again in the next cycle. Mock mode is unchanged.
+
+A controller keeps its old command during an emergency stop, so a trajectory controller that is still running tries to continue its old move after the release. Cancel its goal and deactivate it during the stop, and activate it again after the release (`so_arm_ros2` does this).
+
 ## When the driver stops without a clean shutdown
 
 The servo keeps its torque-enable register until something writes it. The SDK register map has no host-timeout or watchdog register, so a servo does not release the torque when the host stops talking. The driver writes torque off only while it runs its shutdown path. What happens depends on how the process ends:
@@ -86,7 +90,7 @@ The servo keeps its torque-enable register until something writes it. The SDK re
 | How the driver ends | Torque |
 |---|---|
 | Ctrl+C (SIGINT), SIGTERM, or a normal stop of the launch | Off. The shutdown callbacks run. |
-| SIGHUP (closed terminal), SIGQUIT, or a crash (SIGSEGV, SIGABRT, SIGBUS, SIGFPE, SIGILL) | Off. A signal handler writes one "torque off" packet per configured motor to the open port, twice, then the process ends as before. A signal that was ignored before (SIGHUP under `nohup`) stays ignored. **Not verified on a real servo yet:** the handler is tested only with a pipe. |
+| SIGHUP (closed terminal), SIGQUIT, or a crash (SIGSEGV, SIGABRT, SIGBUS, SIGFPE, SIGILL) | Off. A signal handler sends a "torque off" to every configured motor, then the process ends as before. A signal that was ignored before (SIGHUP under `nohup`) stays ignored. **Not verified on a real servo yet.** |
 | SIGKILL, power loss or a crash of the host, a USB drop, a hung driver | **Stays on.** Nothing can run. The arm stays stiff and holds its last goal. |
 
 If the torque stayed on, the arm keeps holding its pose. To release it, start the driver and call the `emergency_stop` service (see above), or cut the servo power. A new start of the driver turns the torque on again.
@@ -172,7 +176,7 @@ This node is recommended for all robots using STS motors to ensure safe operatio
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `serial_port` | string | *required* | Serial port path (e.g., `/dev/ttyACM0`) |
+| `serial_port` | string | *required* | Serial port path (e.g., `/dev/ttyACM0`). The driver takes an exclusive lock on it while it is configured: a second driver on the same port is refused with `Serial port not available: <port> is in use by another process`. A program that does not take the lock (a serial terminal, STSLab) can still open the port, so close it first. |
 | `baud_rate` | int | 1000000 | Baud rate: 9600-1000000 |
 | `communication_timeout_ms` | int | 100 | Serial timeout: 1-1000 ms |
 | `read_cycle_budget_ms` | int | 15 | Time budget for the per-cycle SyncRead replies across all motors: 1-1000 ms. Motors not reached in time keep their last state. |
