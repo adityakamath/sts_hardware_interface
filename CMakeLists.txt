@@ -192,6 +192,24 @@ if(BUILD_TESTING)
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   )
 
+  # C++ unit tests: the exclusive serial-port lock (no ROS required)
+  ament_add_gtest(test_port_lock test/test_port_lock.cpp)
+  target_include_directories(test_port_lock PRIVATE
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  )
+
+  # C++ unit tests: the hold after an e-stop release (no ROS required)
+  ament_add_gtest(test_estop_hold test/test_estop_hold.cpp)
+  target_include_directories(test_estop_hold PRIVATE
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  )
+
+  # C++ unit tests: the torque-off write from a crash or SIGHUP handler (no ROS required)
+  ament_add_gtest(test_crash_torque_off test/test_crash_torque_off.cpp)
+  target_include_directories(test_crash_torque_off PRIVATE
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  )
+
   # C++ unit tests: hardware interface lifecycle and mock behavior (needs rclcpp)
   ament_add_gtest(test_hardware_interface
     test/test_hardware_interface.cpp

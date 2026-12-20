@@ -25,6 +25,9 @@
 #include "rclcpp_lifecycle/state.hpp"
 #include "std_srvs/srv/set_bool.hpp"
 #include "sts_hardware_interface/srv/one_key_calibration.hpp"
+#include "sts_hardware_interface/crash_torque_off.hpp"
+#include "sts_hardware_interface/estop_hold.hpp"
+#include "sts_hardware_interface/port_lock.hpp"
 #include "sts_hardware_interface/sts_conversions.hpp"
 
 // Feetech SCServo SDK servo class, defined in <scservo/SMS_STS.h> (included by the .cpp only)
@@ -106,6 +109,8 @@ public:
 private:
   // ===== CONFIGURATION PARAMETERS (from URDF) =====
   std::string serial_port_;
+  PortLock port_lock_;  // held from configure to cleanup; one process owns the bus
+  CrashTorqueOff crash_torque_off_;  // torque off on SIGHUP or a crash; armed while the port is open
   int baud_rate_;
   int communication_timeout_ms_;
   // Caps total time read() may spend across all motors' syncReadPacketRx calls in one cycle
@@ -207,6 +212,10 @@ private:
   // services are ever spun from another thread.
   bool emergency_stop_requested_;  // Set by the /emergency_stop service
   bool emergency_stop_active_;     // Applied in write(): motors stopped, commands ignored
+  // After a release each servo joint holds its present position until the controller's command
+  // is near it (the controllers keep their old trajectory during the stop).
+  EstopHold estop_hold_;
+  static constexpr double kEstopHoldTolerance = 0.035;  // rad, about 2 degrees
 
   // ===== ERROR TRACKING =====
   int consecutive_read_errors_;
@@ -297,6 +306,9 @@ private:
 
   /** @brief Attempt to recover from communication errors by pinging motors */
   bool attempt_error_recovery();
+
+  /** @brief (Re)arm the crash handler on the serial port the SDK has open now. */
+  void arm_crash_torque_off();
 
   /** @brief Stop a motor based on its operating mode */
   int stop_motor(size_t idx, int acceleration = 0);

@@ -30,7 +30,25 @@ constexpr u8 SYNC_READ_FEEDBACK_LEN = SMS_STS_PRESENT_CURRENT_H - SMS_STS_PRESEN
   }
   return std::nullopt;
 }
+
+/// The SDK keeps its serial handle protected; the crash handler needs it to write torque off.
+struct SdkPort : SMS_STS
+{
+  int fd_for_crash_handler() const {return fd;}
+};
 }  // namespace
+
+void STSHardwareInterface::arm_crash_torque_off()
+{
+  std::vector<uint8_t> ids;
+  for (const auto & joint : joints_) {
+    ids.push_back(static_cast<uint8_t>(joint.motor_id));
+  }
+  const int fd = static_cast<SdkPort *>(servo_.get())->fd_for_crash_handler();
+  if (!crash_torque_off_.arm(fd, ids)) {
+    RCLCPP_WARN(logger_, "Could not arm the torque-off handler: a crash or SIGHUP leaves the torque on");
+  }
+}
 
 
 /// EEPROM settings in EepromReg order (the table index is the register). mode_mask lists the
@@ -665,9 +683,15 @@ hardware_interface::CallbackReturn STSHardwareInterface::on_configure(
   }
 
   // Create serial connection
-  servo_ = std::make_shared<SMS_STS>();
+  servo_ = std::make_shared<SdkPort>();
+
+  if (std::string lock_error; !port_lock_.acquire(serial_port_, lock_error)) {
+    RCLCPP_ERROR(logger_, "Serial port not available: %s", lock_error.c_str());
+    return hardware_interface::CallbackReturn::ERROR;
+  }
 
   if (!servo_->begin(baud_rate_, serial_port_.c_str())) {
+    port_lock_.release();
     RCLCPP_ERROR(logger_, "Failed to open serial port %s at baud rate %d",
       serial_port_.c_str(), baud_rate_);
     return hardware_interface::CallbackReturn::ERROR;
@@ -675,6 +699,7 @@ hardware_interface::CallbackReturn STSHardwareInterface::on_configure(
 
   // Set communication timeout
   servo_->IOTimeOut = communication_timeout_ms_;
+  arm_crash_torque_off();
 
   RCLCPP_INFO(logger_, "Opened serial port %s at baud rate %d with %d ms timeout",
     serial_port_.c_str(), baud_rate_, communication_timeout_ms_);
@@ -1197,8 +1222,28 @@ hardware_interface::return_type STSHardwareInterface::write(
   if (!emergency_stop_requested_ && emergency_stop_active_) {
     RCLCPP_INFO(logger_, "Emergency stop released - re-enabling torque");
 
-    // Re-enable torque on commanded joints only; readonly joints keep torque disabled.
+    // The servo still holds the goal from before the stop, and the arm can have moved since
+    // (sag, or by hand). Set the goal to the present position first, so the torque does not pull
+    // the arm toward the old goal.
     bool reenable_failed = false;
+    for (size_t idx : servo_motor_indices_) {
+      if (joints_[idx].readonly) continue;
+      const int raw_present = conversions::radians_to_raw_position(
+        state_val(ST_POSITION, idx), joints_[idx].position_center);
+      const int slow_speed = conversions::rad_s_to_raw_speed(0.5, joints_[idx].max_velocity_steps);
+      const int acceleration = conversions::clamp_acceleration(cmd_val(CMD_ACCELERATION, idx));
+      if (auto r = check_write(servo_->WritePosEx(joints_[idx].motor_id, raw_present, slow_speed, acceleration), idx, "hold position"); r.has_value()) {
+        RCLCPP_ERROR(logger_, "Motor %d (joint '%s'): set the goal to the present position before the torque comes back: %s",
+          joints_[idx].motor_id, joints_[idx].name.c_str(), r->c_str());
+        reenable_failed = true;
+      }
+    }
+
+    // Re-enable torque on commanded joints only; readonly joints keep torque disabled.
+    if (reenable_failed) {
+      RCLCPP_ERROR(logger_, "Could not hold the present position - remaining in emergency stop");
+      return hardware_interface::return_type::OK;
+    }
     for (size_t i = 0; i < joints_.size(); ++i) {
       if (joints_[i].readonly) continue;
       if (auto r = check_write(servo_->EnableTorque(joints_[i].motor_id, 1), i, "EnableTorque"); r.has_value()) {
@@ -1215,6 +1260,9 @@ hardware_interface::return_type STSHardwareInterface::write(
     }
 
     emergency_stop_active_ = false;
+    // Hold each joint at its present position until the controller's command is near it.
+    estop_hold_.arm(joints_.size());
+    RCLCPP_INFO(logger_, "Holding the present position until the controller command is within %.3f rad", kEstopHoldTolerance);
   }
 
   // Skip all commands if emergency stop is active
@@ -1233,7 +1281,9 @@ hardware_interface::return_type STSHardwareInterface::write(
       double max_delta_rad = 0.0;
       for (size_t j = 0; j < servo_motor_indices_.size(); ++j) {
         size_t idx = servo_motor_indices_[j];
-        double target_position = conversions::apply_limit(cmd_val(CMD_POSITION, idx), joints_[idx].position_min, joints_[idx].position_max, joints_[idx].has_position_limits);
+        double target_position = conversions::apply_limit(
+          estop_hold_.position_command(idx, cmd_val(CMD_POSITION, idx), state_val(ST_POSITION, idx), kEstopHoldTolerance),
+          joints_[idx].position_min, joints_[idx].position_max, joints_[idx].has_position_limits);
         servo_sync_positions_[j] = conversions::radians_to_raw_position(target_position, joints_[idx].position_center);
         servo_sync_deltas_[j] = std::abs(target_position - state_val(ST_POSITION, idx));
         max_delta_rad = std::max(max_delta_rad, servo_sync_deltas_[j]);
@@ -1278,7 +1328,9 @@ hardware_interface::return_type STSHardwareInterface::write(
     } else {
       // Individual writes for single servo motor or when SyncWrite disabled
       for (size_t idx : servo_motor_indices_) {
-        double target_position = conversions::apply_limit(cmd_val(CMD_POSITION, idx), joints_[idx].position_min, joints_[idx].position_max, joints_[idx].has_position_limits);
+        double target_position = conversions::apply_limit(
+          estop_hold_.position_command(idx, cmd_val(CMD_POSITION, idx), state_val(ST_POSITION, idx), kEstopHoldTolerance),
+          joints_[idx].position_min, joints_[idx].position_max, joints_[idx].has_position_limits);
         double max_speed = conversions::apply_limit(cmd_val(CMD_VELOCITY, idx), 0.0, joints_[idx].velocity_max, joints_[idx].has_velocity_limits);
 
         int raw_position = conversions::radians_to_raw_position(target_position, joints_[idx].position_center);
@@ -1443,8 +1495,10 @@ hardware_interface::CallbackReturn STSHardwareInterface::on_cleanup(
   // Close serial connection
   if (servo_) {
     servo_->syncReadEnd();
+    crash_torque_off_.disarm();
     servo_->end();
     RCLCPP_INFO(logger_, "Closed serial connection to %s", serial_port_.c_str());
+    port_lock_.release();
   }
 
   servo_.reset();
@@ -1484,8 +1538,10 @@ hardware_interface::CallbackReturn STSHardwareInterface::on_shutdown(
 
     // Close serial connection
     servo_->syncReadEnd();
+    crash_torque_off_.disarm();
     servo_->end();
     RCLCPP_INFO(logger_, "Closed serial connection to %s during shutdown", serial_port_.c_str());
+    port_lock_.release();
 
     servo_.reset();
   }
@@ -1763,6 +1819,7 @@ bool STSHardwareInterface::attempt_error_recovery()
   }
 
   // Close and reopen serial port
+  crash_torque_off_.disarm();
   servo_->end();
   if (!servo_->begin(baud_rate_, serial_port_.c_str())) {
     RCLCPP_ERROR(logger_, "Failed to reopen serial port %s during recovery", serial_port_.c_str());
@@ -1771,6 +1828,7 @@ bool STSHardwareInterface::attempt_error_recovery()
 
   // Restore communication timeout
   servo_->IOTimeOut = communication_timeout_ms_;
+  arm_crash_torque_off();
 
   // Verify and reinitialize all motors, retrying each ping before giving up on it.
   for (size_t i = 0; i < joints_.size(); ++i) {

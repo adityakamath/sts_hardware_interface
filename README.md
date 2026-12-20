@@ -79,6 +79,20 @@ ros2 service call /emergency_stop std_srvs/srv/SetBool "{data: false}"
 
 Activating stops all motors immediately and disables torque.
 
+## When the driver stops without a clean shutdown
+
+The servo keeps its torque-enable register until something writes it. The SDK register map has no host-timeout or watchdog register, so a servo does not release the torque when the host stops talking. The driver writes torque off only while it runs its shutdown path. What happens depends on how the process ends:
+
+| How the driver ends | Torque |
+|---|---|
+| Ctrl+C (SIGINT), SIGTERM, or a normal stop of the launch | Off. The shutdown callbacks run. |
+| SIGHUP (closed terminal), SIGQUIT, or a crash (SIGSEGV, SIGABRT, SIGBUS, SIGFPE, SIGILL) | Off. A signal handler writes one "torque off" packet per configured motor to the open port, twice, then the process ends as before. A signal that was ignored before (SIGHUP under `nohup`) stays ignored. **Not verified on a real servo yet:** the handler is tested only with a pipe. |
+| SIGKILL, power loss or a crash of the host, a USB drop, a hung driver | **Stays on.** Nothing can run. The arm stays stiff and holds its last goal. |
+
+If the torque stayed on, the arm keeps holding its pose. To release it, start the driver and call the `emergency_stop` service (see above), or cut the servo power. A new start of the driver turns the torque on again.
+
+A torque-off during a crash lets the arm fall under gravity. This is the same as a normal stop, so park the arm at rest before you stop the stack.
+
 ## One-Key Midpoint Calibration
 
 **Untested on hardware.** This service sets a servo's current position as its midpoint (`CalibrationOfs`). It is only relevant for position-mode (Mode 0) joints, since only position control uses the midpoint; the service itself does not reject other modes.
