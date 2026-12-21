@@ -94,14 +94,6 @@ class TestSingleMotorLaunch(unittest.TestCase):
         self.node.destroy_subscription(sub)
         return len(received) > 0
 
-    def test_joint_states_published(self):
-        """Verify /joint_states is published after stack starts."""
-        from sensor_msgs.msg import JointState
-        self.assertTrue(
-            self._wait_for_topic('/joint_states', JointState, timeout_sec=30.0),
-            '/joint_states not received within 30 seconds'
-        )
-
     def test_joint_state_has_wheel_joint(self):
         """Verify /joint_states contains wheel_joint."""
         from sensor_msgs.msg import JointState
@@ -117,16 +109,6 @@ class TestSingleMotorLaunch(unittest.TestCase):
         self.node.destroy_subscription(sub)
         self.assertTrue(received, '/joint_states not received')
         self.assertIn('wheel_joint', received[0].name)
-
-    def test_controller_manager_available(self):
-        """Verify /controller_manager/list_controllers service is reachable."""
-        from controller_manager_msgs.srv import ListControllers
-        client = self.node.create_client(ListControllers, '/controller_manager/list_controllers')
-        self.assertTrue(
-            client.wait_for_service(timeout_sec=30.0),
-            '/controller_manager/list_controllers service not available'
-        )
-        self.node.destroy_client(client)
 
     def test_velocity_controller_active(self):
         """Verify velocity_controller is in 'active' state."""
@@ -155,16 +137,6 @@ class TestSingleMotorLaunch(unittest.TestCase):
                       f'Available: {list(controller_states.keys())}')
         self.assertEqual(controller_states['velocity_controller'], 'active',
                          f'velocity_controller state: {controller_states["velocity_controller"]}')
-
-    def test_emergency_stop_service_available(self):
-        """Verify /emergency_stop service is reachable."""
-        from std_srvs.srv import SetBool
-        client = self.node.create_client(SetBool, '/emergency_stop')
-        self.assertTrue(
-            client.wait_for_service(timeout_sec=30.0),
-            '/emergency_stop service not available'
-        )
-        self.node.destroy_client(client)
 
     def test_emergency_stop_introspection_topic(self):
         """Verify /emergency_stop/_service_event topic is published after a service call."""

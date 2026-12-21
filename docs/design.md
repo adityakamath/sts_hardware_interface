@@ -703,7 +703,7 @@ test/
 
 ### Unit Tests: `test_conversions.cpp`
 
-**33 tests** covering all unit conversion functions in isolation.
+**7 tests** (one per group of related functions) covering all unit conversion functions in isolation.
 
 **What is tested:**
 - `steps_to_radians` and `radians_to_steps` — forward and inverse conversions, boundary values (0, full-range), mid-range linearity
@@ -721,7 +721,7 @@ test/
 
 ### Unit Tests: `test_hardware_interface.cpp`
 
-**113 tests** exercising the full `STSHardwareInterface` in mock mode, covering every branch of the lifecycle.
+**52 tests** exercising the full `STSHardwareInterface` in mock mode, covering every branch of the lifecycle. Related checks share one test, for example one test per group of parameters in the table below.
 
 **Parameter validation (`on_init`):**
 

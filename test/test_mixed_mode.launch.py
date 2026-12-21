@@ -87,12 +87,6 @@ class TestMixedModeLaunch(unittest.TestCase):
         self.node.destroy_subscription(sub)
         return received
 
-    def test_joint_states_published(self):
-        """Verify /joint_states is published."""
-        from sensor_msgs.msg import JointState
-        received = self._wait_for_topic('/joint_states', JointState, timeout_sec=45.0)
-        self.assertTrue(received, '/joint_states not received within 45 seconds')
-
     def test_all_joints_present(self):
         """Verify /joint_states contains all expected joints."""
         from sensor_msgs.msg import JointState
@@ -109,13 +103,15 @@ class TestMixedModeLaunch(unittest.TestCase):
             self.assertIn(joint, joint_names,
                           f"Expected joint '{joint}' not found in {joint_names}")
 
-    def test_all_three_controllers_active(self):
-        """Verify arm_controller, wheel_controller, gripper_controller are all active."""
+    def test_all_controllers_active(self):
+        """Verify the broadcaster and the arm, wheel and gripper controllers are all active."""
         from controller_manager_msgs.srv import ListControllers
         client = self.node.create_client(ListControllers, '/controller_manager/list_controllers')
         self.assertTrue(client.wait_for_service(timeout_sec=45.0))
 
-        required = {'arm_controller', 'wheel_controller', 'gripper_controller'}
+        required = {
+            'joint_state_broadcaster', 'arm_controller', 'wheel_controller', 'gripper_controller'
+        }
         deadline = time.time() + 30.0
         controller_states = {}
         while time.time() < deadline:
@@ -136,32 +132,6 @@ class TestMixedModeLaunch(unittest.TestCase):
                           f"'{controller}' not found. Available: {list(controller_states.keys())}")
             self.assertEqual(controller_states[controller], 'active',
                              f"'{controller}' state: {controller_states[controller]}")
-
-    def test_joint_state_broadcaster_active(self):
-        """Verify joint_state_broadcaster is active."""
-        from controller_manager_msgs.srv import ListControllers
-        client = self.node.create_client(ListControllers, '/controller_manager/list_controllers')
-        self.assertTrue(client.wait_for_service(timeout_sec=45.0))
-
-        future = client.call_async(ListControllers.Request())
-        deadline = time.time() + 15.0
-        while time.time() < deadline and not future.done():
-            rclpy.spin_once(self.node, timeout_sec=0.1)
-
-        controller_states = {c.name: c.state for c in future.result().controller}
-        self.assertEqual(
-            controller_states.get('joint_state_broadcaster', 'MISSING'), 'active'
-        )
-
-    def test_emergency_stop_service_available(self):
-        """Verify /emergency_stop service is available in mixed mode too."""
-        from std_srvs.srv import SetBool
-        client = self.node.create_client(SetBool, '/emergency_stop')
-        self.assertTrue(
-            client.wait_for_service(timeout_sec=30.0),
-            '/emergency_stop service not available'
-        )
-        self.node.destroy_client(client)
 
     def test_state_interfaces_published(self):
         """Verify state_interfaces_broadcaster publishes the custom interface values."""

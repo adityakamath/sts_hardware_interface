@@ -263,297 +263,349 @@ hardware_interface::HardwareInfo make_mixed_readonly_info()
 
 // ---- on_init: success cases ----
 
-/** @brief All three supported operating modes initialise successfully */
-TEST(HardwareInterfaceInitTest, ValidOperatingModes) {
+/** @brief joints, motor ids and operating modes */
+TEST(HardwareInterfaceInitTest, JointIdentityAndModeValidation) {
+  // NoJointsReturnsError
   {
     sts_hardware_interface::STSHardwareInterface hw;
-    EXPECT_EQ(init_hw(hw, make_valid_single_motor_info()), CallbackReturn::SUCCESS);
+    hardware_interface::HardwareInfo info{};
+    info.hardware_parameters["serial_port"] = "/dev/ttyACM0";
+    info.hardware_parameters["enable_mock_mode"] = "true";
+    // No joints added
+    EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR);
   }
+  // InvalidMotorIdBoundariesReturnError
   {
-    sts_hardware_interface::STSHardwareInterface hw;
-    EXPECT_EQ(init_hw(hw, make_valid_position_motor_info()), CallbackReturn::SUCCESS);
+    for (const char * id : {"0", "254"}) {
+      sts_hardware_interface::STSHardwareInterface hw;
+      EXPECT_EQ(
+        init_hw(hw, make_valid_single_motor_info("/dev/ttyACM0", id)),
+        CallbackReturn::ERROR) << "Motor ID " << id << " should be invalid";
+    }
   }
+  // ValidMotorIdBoundaries
+  {
+    for (const auto & id : {"1", "127", "253"}) {
+      sts_hardware_interface::STSHardwareInterface hw;
+      auto info = make_valid_single_motor_info("/dev/ttyACM0", id);
+      EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS) << "Motor ID " << id << " should be valid";
+    }
+  }
+  // DuplicateMotorIdsReturnError
   {
     sts_hardware_interface::STSHardwareInterface hw;
-    EXPECT_EQ(init_hw(hw, make_valid_effort_motor_info()), CallbackReturn::SUCCESS);
+    hardware_interface::HardwareInfo info{};
+    info.hardware_parameters["serial_port"] = "/dev/ttyACM0";
+    info.hardware_parameters["enable_mock_mode"] = "true";
+
+    for (const auto & joint_name : {"joint1", "joint2"}) {
+      hardware_interface::ComponentInfo joint{};
+      joint.name = joint_name;
+      joint.parameters["motor_id"] = "1";  // same ID — duplicate!
+      joint.parameters["operating_mode"] = "1";
+      hardware_interface::InterfaceInfo v, a;
+      v.name = "velocity"; a.name = "acceleration";
+      joint.command_interfaces.push_back(v);
+      joint.command_interfaces.push_back(a);
+      info.joints.push_back(joint);
+    }
+    EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR);
+  }
+  // MissingMotorIdReturnsError
+  {
+    sts_hardware_interface::STSHardwareInterface hw;
+    auto info = make_valid_single_motor_info();
+    info.joints[0].parameters.erase("motor_id");
+    EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR);
+  }
+  // InvalidOperatingModeReturnsError
+  {
+    sts_hardware_interface::STSHardwareInterface hw;
+    auto info = make_valid_single_motor_info("/dev/ttyACM0", "1", "99");
+    EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR);
+  }
+  // ValidOperatingModes
+  {
+    {
+      sts_hardware_interface::STSHardwareInterface hw;
+      EXPECT_EQ(init_hw(hw, make_valid_single_motor_info()), CallbackReturn::SUCCESS);
+    }
+    {
+      sts_hardware_interface::STSHardwareInterface hw;
+      EXPECT_EQ(init_hw(hw, make_valid_position_motor_info()), CallbackReturn::SUCCESS);
+    }
+    {
+      sts_hardware_interface::STSHardwareInterface hw;
+      EXPECT_EQ(init_hw(hw, make_valid_effort_motor_info()), CallbackReturn::SUCCESS);
+    }
+  }
+  // DefaultOperatingModeUsesVelocityMode
+  {
+    sts_hardware_interface::STSHardwareInterface hw;
+    hardware_interface::HardwareInfo info{};
+    info.hardware_parameters["serial_port"] = "/dev/ttyACM0";
+    info.hardware_parameters["enable_mock_mode"] = "true";
+
+    hardware_interface::ComponentInfo joint{};
+    joint.name = "default_mode_joint";
+    joint.parameters["motor_id"] = "5";
+    // No operating_mode key — triggers the else branch (line 169-171 in source)
+    hardware_interface::InterfaceInfo v, a;
+    v.name = "velocity";
+    a.name = "acceleration";
+    joint.command_interfaces.push_back(v);
+    joint.command_interfaces.push_back(a);
+    info.joints.push_back(joint);
+
+    EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
+  }
+  // InvalidJointParameterStringReturnsError
+  {
+    sts_hardware_interface::STSHardwareInterface hw;
+    auto info = make_valid_single_motor_info();
+    info.joints[0].parameters["min_position"] = "not_a_number";
+    EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR);
   }
 }
 
 // ---- on_init: serial_port validation ----
 
-/** @brief Missing serial port returns error */
-TEST(HardwareInterfaceInitTest, MissingSerialPortReturnsError) {
-  sts_hardware_interface::STSHardwareInterface hw;
-  auto info = make_valid_single_motor_info();
-  info.hardware_parameters.erase("serial_port");
-  EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR);
+/** @brief serial_port, baud_rate and malformed hardware parameters */
+TEST(HardwareInterfaceInitTest, SerialPortAndBaudRateValidation) {
+  // MissingSerialPortReturnsError
+  {
+    sts_hardware_interface::STSHardwareInterface hw;
+    auto info = make_valid_single_motor_info();
+    info.hardware_parameters.erase("serial_port");
+    EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR);
+  }
+  // ValidBaudRates
+  {
+    for (const auto & baud : {"9600", "19200", "38400", "57600", "115200", "500000", "1000000"}) {
+      sts_hardware_interface::STSHardwareInterface hw;
+      auto info = make_valid_single_motor_info();
+      info.hardware_parameters["baud_rate"] = baud;
+      EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS) << "Baud rate " << baud << " should be valid";
+    }
+  }
+  // InvalidBaudRateReturnsError
+  {
+    sts_hardware_interface::STSHardwareInterface hw;
+    auto info = make_valid_single_motor_info();
+    info.hardware_parameters["baud_rate"] = "999999";
+    EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR);
+  }
+  // InvalidHardwareParameterStringReturnsError
+  {
+    sts_hardware_interface::STSHardwareInterface hw;
+    auto info = make_valid_single_motor_info();
+    info.hardware_parameters["baud_rate"] = "not_a_number";
+    EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR);
+  }
 }
 
 // ---- on_init: baud_rate validation ----
 
-/** @brief Valid baud rates */
-TEST(HardwareInterfaceInitTest, ValidBaudRates) {
-  for (const auto & baud : {"9600", "19200", "38400", "57600", "115200", "500000", "1000000"}) {
-    sts_hardware_interface::STSHardwareInterface hw;
-    auto info = make_valid_single_motor_info();
-    info.hardware_parameters["baud_rate"] = baud;
-    EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS) << "Baud rate " << baud << " should be valid";
-  }
-}
-
-/** @brief Invalid baud rate returns error */
-TEST(HardwareInterfaceInitTest, InvalidBaudRateReturnsError) {
-  sts_hardware_interface::STSHardwareInterface hw;
-  auto info = make_valid_single_motor_info();
-  info.hardware_parameters["baud_rate"] = "999999";
-  EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR);
-}
-
 // ---- on_init: no joints ----
-
-/** @brief No joints returns error */
-TEST(HardwareInterfaceInitTest, NoJointsReturnsError) {
-  sts_hardware_interface::STSHardwareInterface hw;
-  hardware_interface::HardwareInfo info{};
-  info.hardware_parameters["serial_port"] = "/dev/ttyACM0";
-  info.hardware_parameters["enable_mock_mode"] = "true";
-  // No joints added
-  EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR);
-}
 
 // ---- on_init: motor_id validation ----
 
-/** @brief IDs 0 and 254 are outside the valid range [1, 253] */
-TEST(HardwareInterfaceInitTest, InvalidMotorIdBoundariesReturnError) {
-  for (const char * id : {"0", "254"}) {
-    sts_hardware_interface::STSHardwareInterface hw;
-    EXPECT_EQ(
-      init_hw(hw, make_valid_single_motor_info("/dev/ttyACM0", id)),
-      CallbackReturn::ERROR) << "Motor ID " << id << " should be invalid";
-  }
-}
-
-/** @brief Valid motor id boundaries */
-TEST(HardwareInterfaceInitTest, ValidMotorIdBoundaries) {
-  for (const auto & id : {"1", "127", "253"}) {
-    sts_hardware_interface::STSHardwareInterface hw;
-    auto info = make_valid_single_motor_info("/dev/ttyACM0", id);
-    EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS) << "Motor ID " << id << " should be valid";
-  }
-}
-
-/** @brief Duplicate motor ids return error */
-TEST(HardwareInterfaceInitTest, DuplicateMotorIdsReturnError) {
-  sts_hardware_interface::STSHardwareInterface hw;
-  hardware_interface::HardwareInfo info{};
-  info.hardware_parameters["serial_port"] = "/dev/ttyACM0";
-  info.hardware_parameters["enable_mock_mode"] = "true";
-
-  for (const auto & joint_name : {"joint1", "joint2"}) {
-    hardware_interface::ComponentInfo joint{};
-    joint.name = joint_name;
-    joint.parameters["motor_id"] = "1";  // same ID — duplicate!
-    joint.parameters["operating_mode"] = "1";
-    hardware_interface::InterfaceInfo v, a;
-    v.name = "velocity"; a.name = "acceleration";
-    joint.command_interfaces.push_back(v);
-    joint.command_interfaces.push_back(a);
-    info.joints.push_back(joint);
-  }
-  EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR);
-}
-
 // ---- on_init: operating_mode validation ----
-
-/** @brief Invalid operating mode returns error */
-TEST(HardwareInterfaceInitTest, InvalidOperatingModeReturnsError) {
-  sts_hardware_interface::STSHardwareInterface hw;
-  auto info = make_valid_single_motor_info("/dev/ttyACM0", "1", "99");
-  EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR);
-}
 
 // ---- on_init: optional parameter validation ----
 
-/** @brief Invalid communication timeout returns error */
-TEST(HardwareInterfaceInitTest, InvalidCommunicationTimeoutReturnsError) {
-  sts_hardware_interface::STSHardwareInterface hw;
-  auto info = make_valid_single_motor_info();
-  info.hardware_parameters["communication_timeout_ms"] = "0";  // must be 1–1000
-  EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR);
-}
-
-/** @brief Invalid max velocity steps returns error */
-TEST(HardwareInterfaceInitTest, InvalidMaxVelocityStepsReturnsError) {
-  sts_hardware_interface::STSHardwareInterface hw;
-  auto info = make_valid_single_motor_info();
-  info.joints[0].parameters["max_velocity_steps"] = "0";  // must be > 0
-  EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR);
-}
-
-/** @brief Min position greater than max position returns error */
-TEST(HardwareInterfaceInitTest, MinPositionGreaterThanMaxPositionReturnsError) {
-  sts_hardware_interface::STSHardwareInterface hw;
-  auto info = make_valid_single_motor_info();
-  info.joints[0].parameters["min_position"] = "5.0";
-  info.joints[0].parameters["max_position"] = "1.0";  // min > max
-  EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR);
-}
-
-/** @brief Invalid max velocity returns error */
-TEST(HardwareInterfaceInitTest, InvalidMaxVelocityReturnsError) {
-  sts_hardware_interface::STSHardwareInterface hw;
-  auto info = make_valid_single_motor_info();
-  info.joints[0].parameters["max_velocity"] = "0.0";  // must be > 0
-  EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR);
-}
-
-/** @brief Invalid max effort returns error */
-TEST(HardwareInterfaceInitTest, InvalidMaxEffortReturnsError) {
-  sts_hardware_interface::STSHardwareInterface hw;
-  auto info = make_valid_effort_motor_info();
-  info.joints[0].parameters["max_effort"] = "1.5";  // must be in (0, 1]
-  EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR);
-}
-
-/** @brief Zero max effort returns error */
-TEST(HardwareInterfaceInitTest, ZeroMaxEffortReturnsError) {
-  sts_hardware_interface::STSHardwareInterface hw;
-  auto info = make_valid_effort_motor_info();
-  info.joints[0].parameters["max_effort"] = "0.0";  // must be > 0
-  EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR);
+/** @brief timeout, velocity, effort and position limits */
+TEST(HardwareInterfaceInitTest, LimitAndTimeoutValidation) {
+  // InvalidCommunicationTimeoutReturnsError
+  {
+    sts_hardware_interface::STSHardwareInterface hw;
+    auto info = make_valid_single_motor_info();
+    info.hardware_parameters["communication_timeout_ms"] = "0";  // must be 1–1000
+    EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR);
+  }
+  // InvalidMaxVelocityStepsReturnsError
+  {
+    sts_hardware_interface::STSHardwareInterface hw;
+    auto info = make_valid_single_motor_info();
+    info.joints[0].parameters["max_velocity_steps"] = "0";  // must be > 0
+    EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR);
+  }
+  // MinPositionGreaterThanMaxPositionReturnsError
+  {
+    sts_hardware_interface::STSHardwareInterface hw;
+    auto info = make_valid_single_motor_info();
+    info.joints[0].parameters["min_position"] = "5.0";
+    info.joints[0].parameters["max_position"] = "1.0";  // min > max
+    EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR);
+  }
+  // InvalidMaxVelocityReturnsError
+  {
+    sts_hardware_interface::STSHardwareInterface hw;
+    auto info = make_valid_single_motor_info();
+    info.joints[0].parameters["max_velocity"] = "0.0";  // must be > 0
+    EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR);
+  }
+  // InvalidMaxEffortReturnsError
+  {
+    sts_hardware_interface::STSHardwareInterface hw;
+    auto info = make_valid_effort_motor_info();
+    info.joints[0].parameters["max_effort"] = "1.5";  // must be in (0, 1]
+    EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR);
+  }
+  // ZeroMaxEffortReturnsError
+  {
+    sts_hardware_interface::STSHardwareInterface hw;
+    auto info = make_valid_effort_motor_info();
+    info.joints[0].parameters["max_effort"] = "0.0";  // must be > 0
+    EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR);
+  }
+  // ValidMaxVelocitySetsLimitSucceeds
+  {
+    sts_hardware_interface::STSHardwareInterface hw;
+    auto info = make_valid_single_motor_info();
+    info.joints[0].parameters["max_velocity"] = "5.0";
+    EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
+  }
+  // ValidMaxEffortSetsLimitSucceeds
+  {
+    sts_hardware_interface::STSHardwareInterface hw;
+    auto info = make_valid_effort_motor_info();
+    info.joints[0].parameters["max_effort"] = "0.5";
+    EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
+  }
 }
 
 // ---- on_init: position_center_steps validation ----
 
-/** @brief center=2048 in servo mode succeeds */
-TEST(HardwareInterfaceInitTest, PositionCenterStepsValidValues) {
-  sts_hardware_interface::STSHardwareInterface hw1;
-  auto info1 = make_valid_position_motor_info();
-  info1.joints[0].parameters["position_center_steps"] = "2048";
-  EXPECT_EQ(init_hw(hw1, info1), CallbackReturn::SUCCESS);
+/** @brief position_center_steps in every operating mode */
+TEST(HardwareInterfaceInitTest, PositionCenterStepsValidation) {
+  // PositionCenterStepsValidValues
+  {
+    sts_hardware_interface::STSHardwareInterface hw1;
+    auto info1 = make_valid_position_motor_info();
+    info1.joints[0].parameters["position_center_steps"] = "2048";
+    EXPECT_EQ(init_hw(hw1, info1), CallbackReturn::SUCCESS);
 
-  // boundary: 0 succeeds
-  sts_hardware_interface::STSHardwareInterface hw2;
-  auto info2 = make_valid_position_motor_info();
-  info2.joints[0].parameters["position_center_steps"] = "0";
-  EXPECT_EQ(init_hw(hw2, info2), CallbackReturn::SUCCESS);
+    // boundary: 0 succeeds
+    sts_hardware_interface::STSHardwareInterface hw2;
+    auto info2 = make_valid_position_motor_info();
+    info2.joints[0].parameters["position_center_steps"] = "0";
+    EXPECT_EQ(init_hw(hw2, info2), CallbackReturn::SUCCESS);
 
-  // boundary: 4095 succeeds
-  sts_hardware_interface::STSHardwareInterface hw3;
-  auto info3 = make_valid_position_motor_info();
-  info3.joints[0].parameters["position_center_steps"] = "4095";
-  EXPECT_EQ(init_hw(hw3, info3), CallbackReturn::SUCCESS);
-}
+    // boundary: 4095 succeeds
+    sts_hardware_interface::STSHardwareInterface hw3;
+    auto info3 = make_valid_position_motor_info();
+    info3.joints[0].parameters["position_center_steps"] = "4095";
+    EXPECT_EQ(init_hw(hw3, info3), CallbackReturn::SUCCESS);
+  }
+  // PositionCenterStepsInvalidValues
+  {
+    sts_hardware_interface::STSHardwareInterface hw1;
+    auto info1 = make_valid_position_motor_info();
+    info1.joints[0].parameters["position_center_steps"] = "5000";
+    EXPECT_EQ(init_hw(hw1, info1), CallbackReturn::ERROR);
 
-/** @brief out of range (> 4095) */
-TEST(HardwareInterfaceInitTest, PositionCenterStepsInvalidValues) {
-  sts_hardware_interface::STSHardwareInterface hw1;
-  auto info1 = make_valid_position_motor_info();
-  info1.joints[0].parameters["position_center_steps"] = "5000";
-  EXPECT_EQ(init_hw(hw1, info1), CallbackReturn::ERROR);
+    // negative value
+    sts_hardware_interface::STSHardwareInterface hw2;
+    auto info2 = make_valid_position_motor_info();
+    info2.joints[0].parameters["position_center_steps"] = "-1";
+    EXPECT_EQ(init_hw(hw2, info2), CallbackReturn::ERROR);
 
-  // negative value
-  sts_hardware_interface::STSHardwareInterface hw2;
-  auto info2 = make_valid_position_motor_info();
-  info2.joints[0].parameters["position_center_steps"] = "-1";
-  EXPECT_EQ(init_hw(hw2, info2), CallbackReturn::ERROR);
+    // non-numeric string
+    sts_hardware_interface::STSHardwareInterface hw3;
+    auto info3 = make_valid_position_motor_info();
+    info3.joints[0].parameters["position_center_steps"] = "abc";
+    EXPECT_EQ(init_hw(hw3, info3), CallbackReturn::ERROR);
+  }
+  // PositionCenterStepsIgnoredInNonServoModes
+  {
+    sts_hardware_interface::STSHardwareInterface hw1;
+    auto info1 = make_valid_single_motor_info("/dev/ttyACM0", "1", "1");
+    info1.joints[0].parameters["position_center_steps"] = "2048";
+    EXPECT_EQ(init_hw(hw1, info1), CallbackReturn::SUCCESS);
 
-  // non-numeric string
-  sts_hardware_interface::STSHardwareInterface hw3;
-  auto info3 = make_valid_position_motor_info();
-  info3.joints[0].parameters["position_center_steps"] = "abc";
-  EXPECT_EQ(init_hw(hw3, info3), CallbackReturn::ERROR);
-}
-
-/** @brief velocity mode (1): succeeds with warning */
-TEST(HardwareInterfaceInitTest, PositionCenterStepsIgnoredInNonServoModes) {
-  sts_hardware_interface::STSHardwareInterface hw1;
-  auto info1 = make_valid_single_motor_info("/dev/ttyACM0", "1", "1");
-  info1.joints[0].parameters["position_center_steps"] = "2048";
-  EXPECT_EQ(init_hw(hw1, info1), CallbackReturn::SUCCESS);
-
-  // PWM mode (2): succeeds with warning
-  sts_hardware_interface::STSHardwareInterface hw2;
-  auto info2 = make_valid_effort_motor_info();
-  info2.joints[0].parameters["position_center_steps"] = "2048";
-  EXPECT_EQ(init_hw(hw2, info2), CallbackReturn::SUCCESS);
+    // PWM mode (2): succeeds with warning
+    sts_hardware_interface::STSHardwareInterface hw2;
+    auto info2 = make_valid_effort_motor_info();
+    info2.joints[0].parameters["position_center_steps"] = "2048";
+    EXPECT_EQ(init_hw(hw2, info2), CallbackReturn::SUCCESS);
+  }
 }
 
 // ---- on_init: initial_position validation ----
 
-/** @brief a finite value inside the limits succeeds in position mode, including exactly on a limit */
-TEST(HardwareInterfaceInitTest, InitialPositionValidValues) {
-  sts_hardware_interface::STSHardwareInterface hw1;
-  auto info1 = make_valid_position_motor_info();
-  info1.joints[0].parameters["initial_position"] = "0.5";
-  EXPECT_EQ(init_hw(hw1, info1), CallbackReturn::SUCCESS);
+/** @brief initial_position values, limits and operating modes */
+TEST(HardwareInterfaceInitTest, InitialPositionValidation) {
+  // InitialPositionValidValues
+  {
+    sts_hardware_interface::STSHardwareInterface hw1;
+    auto info1 = make_valid_position_motor_info();
+    info1.joints[0].parameters["initial_position"] = "0.5";
+    EXPECT_EQ(init_hw(hw1, info1), CallbackReturn::SUCCESS);
 
-  sts_hardware_interface::STSHardwareInterface hw2;
-  auto info2 = make_valid_position_motor_info();
-  info2.joints[0].parameters["min_position"] = "-1.0";
-  info2.joints[0].parameters["max_position"] = "1.0";
-  info2.joints[0].parameters["initial_position"] = "1.0";
-  EXPECT_EQ(init_hw(hw2, info2), CallbackReturn::SUCCESS);
-}
+    sts_hardware_interface::STSHardwareInterface hw2;
+    auto info2 = make_valid_position_motor_info();
+    info2.joints[0].parameters["min_position"] = "-1.0";
+    info2.joints[0].parameters["max_position"] = "1.0";
+    info2.joints[0].parameters["initial_position"] = "1.0";
+    EXPECT_EQ(init_hw(hw2, info2), CallbackReturn::SUCCESS);
+  }
+  // InitialPositionInvalidValues
+  {
+    for (const char * bad : {"abc", "nan", "inf"}) {
+      sts_hardware_interface::STSHardwareInterface hw;
+      auto info = make_valid_position_motor_info();
+      info.joints[0].parameters["initial_position"] = bad;
+      EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR) << "initial_position=" << bad;
+    }
 
-/** @brief non-numeric, non-finite and out-of-limits values fail */
-TEST(HardwareInterfaceInitTest, InitialPositionInvalidValues) {
-  for (const char * bad : {"abc", "nan", "inf"}) {
+    // outside min_position/max_position, on either side
+    for (const char * outside : {"1.5", "-1.5"}) {
+      sts_hardware_interface::STSHardwareInterface hw;
+      auto info = make_valid_position_motor_info();
+      info.joints[0].parameters["min_position"] = "-1.0";
+      info.joints[0].parameters["max_position"] = "1.0";
+      info.joints[0].parameters["initial_position"] = outside;
+      EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR) << "initial_position=" << outside;
+    }
+  }
+  // InitialPositionUncheckedWithoutLimits
+  {
     sts_hardware_interface::STSHardwareInterface hw;
     auto info = make_valid_position_motor_info();
-    info.joints[0].parameters["initial_position"] = bad;
-    EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR) << "initial_position=" << bad;
+    info.joints[0].parameters.erase("min_position");
+    info.joints[0].parameters.erase("max_position");
+    info.joints[0].parameters["initial_position"] = "100.0";
+    EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
   }
+  // InitialPositionCheckedAgainstDefaultOfTheOtherLimit
+  {
+    sts_hardware_interface::STSHardwareInterface hw1;
+    auto info1 = make_valid_position_motor_info();
+    info1.joints[0].parameters.erase("min_position");
+    info1.joints[0].parameters["max_position"] = "1.0";
+    info1.joints[0].parameters["initial_position"] = "-0.5";  // below the default min of 0.0
+    EXPECT_EQ(init_hw(hw1, info1), CallbackReturn::ERROR);
 
-  // outside min_position/max_position, on either side
-  for (const char * outside : {"1.5", "-1.5"}) {
-    sts_hardware_interface::STSHardwareInterface hw;
-    auto info = make_valid_position_motor_info();
-    info.joints[0].parameters["min_position"] = "-1.0";
-    info.joints[0].parameters["max_position"] = "1.0";
-    info.joints[0].parameters["initial_position"] = outside;
-    EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR) << "initial_position=" << outside;
+    sts_hardware_interface::STSHardwareInterface hw2;
+    auto info2 = make_valid_position_motor_info();
+    info2.joints[0].parameters.erase("min_position");
+    info2.joints[0].parameters["max_position"] = "1.0";
+    info2.joints[0].parameters["initial_position"] = "0.5";
+    EXPECT_EQ(init_hw(hw2, info2), CallbackReturn::SUCCESS);
   }
-}
+  // InitialPositionIgnoredInNonServoModes
+  {
+    sts_hardware_interface::STSHardwareInterface hw1;
+    auto info1 = make_valid_single_motor_info("/dev/ttyACM0", "1", "1");
+    info1.joints[0].parameters["initial_position"] = "0.5";
+    EXPECT_EQ(init_hw(hw1, info1), CallbackReturn::SUCCESS);
 
-/** @brief without min_position/max_position there is no range to check, so any finite value is accepted */
-TEST(HardwareInterfaceInitTest, InitialPositionUncheckedWithoutLimits) {
-  sts_hardware_interface::STSHardwareInterface hw;
-  auto info = make_valid_position_motor_info();
-  info.joints[0].parameters.erase("min_position");
-  info.joints[0].parameters.erase("max_position");
-  info.joints[0].parameters["initial_position"] = "100.0";
-  EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
-}
-
-/** @brief with only one limit set, the other keeps its default (min 0.0, max 2π) and the check uses it */
-TEST(HardwareInterfaceInitTest, InitialPositionCheckedAgainstDefaultOfTheOtherLimit) {
-  sts_hardware_interface::STSHardwareInterface hw1;
-  auto info1 = make_valid_position_motor_info();
-  info1.joints[0].parameters.erase("min_position");
-  info1.joints[0].parameters["max_position"] = "1.0";
-  info1.joints[0].parameters["initial_position"] = "-0.5";  // below the default min of 0.0
-  EXPECT_EQ(init_hw(hw1, info1), CallbackReturn::ERROR);
-
-  sts_hardware_interface::STSHardwareInterface hw2;
-  auto info2 = make_valid_position_motor_info();
-  info2.joints[0].parameters.erase("min_position");
-  info2.joints[0].parameters["max_position"] = "1.0";
-  info2.joints[0].parameters["initial_position"] = "0.5";
-  EXPECT_EQ(init_hw(hw2, info2), CallbackReturn::SUCCESS);
-}
-
-/** @brief velocity (1) and PWM (2) modes ignore it with a warning, even a bad value */
-TEST(HardwareInterfaceInitTest, InitialPositionIgnoredInNonServoModes) {
-  sts_hardware_interface::STSHardwareInterface hw1;
-  auto info1 = make_valid_single_motor_info("/dev/ttyACM0", "1", "1");
-  info1.joints[0].parameters["initial_position"] = "0.5";
-  EXPECT_EQ(init_hw(hw1, info1), CallbackReturn::SUCCESS);
-
-  sts_hardware_interface::STSHardwareInterface hw2;
-  auto info2 = make_valid_effort_motor_info();
-  info2.joints[0].parameters["initial_position"] = "abc";
-  EXPECT_EQ(init_hw(hw2, info2), CallbackReturn::SUCCESS);
+    sts_hardware_interface::STSHardwareInterface hw2;
+    auto info2 = make_valid_effort_motor_info();
+    info2.joints[0].parameters["initial_position"] = "abc";
+    EXPECT_EQ(init_hw(hw2, info2), CallbackReturn::SUCCESS);
+  }
 }
 
 // ---- on_export_state_interfaces ----
@@ -578,21 +630,104 @@ TEST(HardwareInterfaceExportTest, StateInterfaces) {
 
 // ---- on_export_command_interfaces ----
 
-/** @brief Mode 1: velocity + acceleration = 2 command interfaces with correct names */
-TEST(HardwareInterfaceExportTest, CommandInterfacesVelocityMode) {
-  sts_hardware_interface::STSHardwareInterface hw;
-  auto info = make_valid_single_motor_info();
-  ASSERT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
+static double get_cmd_value(
+  std::vector<hardware_interface::CommandInterface::SharedPtr> & ifaces, const std::string & name);
 
-  auto cmd_ifaces = hw.on_export_command_interfaces();
-  EXPECT_EQ(cmd_ifaces.size(), 2u);
+/** @brief command interfaces and acceleration defaults in every mode */
+TEST(HardwareInterfaceExportTest, CommandInterfaces) {
+  // CommandInterfacesVelocityMode
+  {
+    sts_hardware_interface::STSHardwareInterface hw;
+    auto info = make_valid_single_motor_info();
+    ASSERT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
 
-  std::vector<std::string> names;
-  for (const auto & iface : cmd_ifaces) {
-    names.push_back(iface->get_interface_name());
+    auto cmd_ifaces = hw.on_export_command_interfaces();
+    EXPECT_EQ(cmd_ifaces.size(), 2u);
+
+    std::vector<std::string> names;
+    for (const auto & iface : cmd_ifaces) {
+      names.push_back(iface->get_interface_name());
+    }
+    EXPECT_NE(std::find(names.begin(), names.end(), "velocity"), names.end());
+    EXPECT_NE(std::find(names.begin(), names.end(), "acceleration"), names.end());
   }
-  EXPECT_NE(std::find(names.begin(), names.end(), "velocity"), names.end());
-  EXPECT_NE(std::find(names.begin(), names.end(), "acceleration"), names.end());
+  // CommandInterfacesPositionMode
+  {
+    // Mode 0 with position-only URDF (make_valid_position_motor_info) → 1 command interface
+    sts_hardware_interface::STSHardwareInterface hw;
+    auto info = make_valid_position_motor_info();
+    ASSERT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
+
+    auto cmd_ifaces = hw.on_export_command_interfaces();
+    EXPECT_EQ(cmd_ifaces.size(), 1u);
+  }
+  // CommandInterfacesEffortMode
+  {
+    sts_hardware_interface::STSHardwareInterface hw;
+    auto info = make_valid_effort_motor_info();
+    ASSERT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
+
+    auto cmd_ifaces = hw.on_export_command_interfaces();
+    EXPECT_EQ(cmd_ifaces.size(), 1u);
+  }
+  // CommandInterfacesServoModeWithVelocityAndAcc
+  {
+    // Mode 0 with position + velocity + acceleration in URDF → exports 3 command interfaces
+    sts_hardware_interface::STSHardwareInterface hw;
+    auto info = make_servo_info_with_vel_acc();
+    ASSERT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
+
+    auto cmd_ifaces = hw.on_export_command_interfaces();
+    EXPECT_EQ(cmd_ifaces.size(), 3u);
+
+    std::vector<std::string> names;
+    for (const auto & iface : cmd_ifaces) {
+      names.push_back(iface->get_interface_name());
+    }
+    EXPECT_NE(std::find(names.begin(), names.end(), "position"), names.end());
+    EXPECT_NE(std::find(names.begin(), names.end(), "velocity"), names.end());
+    EXPECT_NE(std::find(names.begin(), names.end(), "acceleration"), names.end());
+  }
+  // CommandInterfacesVelocityModeWithoutAcceleration
+  {
+    sts_hardware_interface::STSHardwareInterface hw;
+    auto info = make_velocity_info_no_acc();
+    ASSERT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
+
+    auto cmd_ifaces = hw.on_export_command_interfaces();
+    EXPECT_EQ(cmd_ifaces.size(), 1u);
+
+    std::vector<std::string> names;
+    for (const auto & iface : cmd_ifaces) {
+      names.push_back(iface->get_interface_name());
+    }
+    EXPECT_NE(std::find(names.begin(), names.end(), "velocity"), names.end());
+    EXPECT_EQ(std::find(names.begin(), names.end(), "acceleration"), names.end());
+  }
+  // ServoAccelerationDefaultsToNonZero
+  {
+    // Position-mode joints must not start at ACC=0: the servo then ignores the commanded Speed.
+    sts_hardware_interface::STSHardwareInterface hw;
+    auto info = make_servo_info_with_vel_acc();
+    ASSERT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
+    auto cmd_ifaces = hw.on_export_command_interfaces();
+    ASSERT_EQ(hw.on_configure(rclcpp_lifecycle::State(
+        lifecycle_msgs::msg::State::PRIMARY_STATE_UNCONFIGURED, "unconfigured")),
+      CallbackReturn::SUCCESS);
+    EXPECT_NEAR(get_cmd_value(cmd_ifaces, "acceleration"), 100.0, 1e-9);
+  }
+  // VelocityAccelerationDefaultsToZero
+  {
+    // Wheel joints keep ACC=0; their proportional-ACC scaling relies on it during steady cruise.
+    sts_hardware_interface::STSHardwareInterface hw;
+    auto info = make_valid_single_motor_info();
+    ASSERT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
+    auto cmd_ifaces = hw.on_export_command_interfaces();
+    ASSERT_EQ(hw.on_configure(rclcpp_lifecycle::State(
+        lifecycle_msgs::msg::State::PRIMARY_STATE_UNCONFIGURED, "unconfigured")),
+      CallbackReturn::SUCCESS);
+    EXPECT_NEAR(get_cmd_value(cmd_ifaces, "acceleration"), 0.0, 1e-9);
+  }
 }
 
 /// Read the current value of a named command interface of an initialised hardware interface.
@@ -610,53 +745,6 @@ static double get_cmd_value(
   return -1.0;
 }
 
-/** @brief Servo acceleration defaults to non zero */
-TEST(HardwareInterfaceExportTest, ServoAccelerationDefaultsToNonZero) {
-  // Position-mode joints must not start at ACC=0: the servo then ignores the commanded Speed.
-  sts_hardware_interface::STSHardwareInterface hw;
-  auto info = make_servo_info_with_vel_acc();
-  ASSERT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
-  auto cmd_ifaces = hw.on_export_command_interfaces();
-  ASSERT_EQ(hw.on_configure(rclcpp_lifecycle::State(
-      lifecycle_msgs::msg::State::PRIMARY_STATE_UNCONFIGURED, "unconfigured")),
-    CallbackReturn::SUCCESS);
-  EXPECT_NEAR(get_cmd_value(cmd_ifaces, "acceleration"), 100.0, 1e-9);
-}
-
-/** @brief Velocity acceleration defaults to zero */
-TEST(HardwareInterfaceExportTest, VelocityAccelerationDefaultsToZero) {
-  // Wheel joints keep ACC=0; their proportional-ACC scaling relies on it during steady cruise.
-  sts_hardware_interface::STSHardwareInterface hw;
-  auto info = make_valid_single_motor_info();
-  ASSERT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
-  auto cmd_ifaces = hw.on_export_command_interfaces();
-  ASSERT_EQ(hw.on_configure(rclcpp_lifecycle::State(
-      lifecycle_msgs::msg::State::PRIMARY_STATE_UNCONFIGURED, "unconfigured")),
-    CallbackReturn::SUCCESS);
-  EXPECT_NEAR(get_cmd_value(cmd_ifaces, "acceleration"), 0.0, 1e-9);
-}
-
-/** @brief Command interfaces position mode */
-TEST(HardwareInterfaceExportTest, CommandInterfacesPositionMode) {
-  // Mode 0 with position-only URDF (make_valid_position_motor_info) → 1 command interface
-  sts_hardware_interface::STSHardwareInterface hw;
-  auto info = make_valid_position_motor_info();
-  ASSERT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
-
-  auto cmd_ifaces = hw.on_export_command_interfaces();
-  EXPECT_EQ(cmd_ifaces.size(), 1u);
-}
-
-/** @brief Mode 2: effort = 1 command interface */
-TEST(HardwareInterfaceExportTest, CommandInterfacesEffortMode) {
-  sts_hardware_interface::STSHardwareInterface hw;
-  auto info = make_valid_effort_motor_info();
-  ASSERT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
-
-  auto cmd_ifaces = hw.on_export_command_interfaces();
-  EXPECT_EQ(cmd_ifaces.size(), 1u);
-}
-
 // ---- on_configure / on_activate / on_deactivate / on_cleanup ----
 
 class HardwareInterfaceLifecycleTest : public ::testing::Test {
@@ -670,38 +758,6 @@ protected:
   std::unique_ptr<sts_hardware_interface::STSHardwareInterface> hw_;
   hardware_interface::HardwareInfo info_{};
 };
-
-/** @brief on_configure creates node + service (mock mode skips serial port) */
-TEST_F(HardwareInterfaceLifecycleTest, ConfigureSucceeds) {
-  rclcpp_lifecycle::State state(
-    lifecycle_msgs::msg::State::PRIMARY_STATE_UNCONFIGURED, "unconfigured");
-  EXPECT_EQ(hw_->on_configure(state), CallbackReturn::SUCCESS);
-}
-
-/** @brief Activate after configure succeeds */
-TEST_F(HardwareInterfaceLifecycleTest, ActivateAfterConfigureSucceeds) {
-  rclcpp_lifecycle::State unconfigured(
-    lifecycle_msgs::msg::State::PRIMARY_STATE_UNCONFIGURED, "unconfigured");
-  rclcpp_lifecycle::State inactive(
-    lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE, "inactive");
-
-  ASSERT_EQ(hw_->on_configure(unconfigured), CallbackReturn::SUCCESS);
-  EXPECT_EQ(hw_->on_activate(inactive), CallbackReturn::SUCCESS);
-}
-
-/** @brief Deactivate after activate succeeds */
-TEST_F(HardwareInterfaceLifecycleTest, DeactivateAfterActivateSucceeds) {
-  rclcpp_lifecycle::State unconfigured(
-    lifecycle_msgs::msg::State::PRIMARY_STATE_UNCONFIGURED, "unconfigured");
-  rclcpp_lifecycle::State inactive(
-    lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE, "inactive");
-  rclcpp_lifecycle::State active(
-    lifecycle_msgs::msg::State::PRIMARY_STATE_ACTIVE, "active");
-
-  ASSERT_EQ(hw_->on_configure(unconfigured), CallbackReturn::SUCCESS);
-  ASSERT_EQ(hw_->on_activate(inactive), CallbackReturn::SUCCESS);
-  EXPECT_EQ(hw_->on_deactivate(active), CallbackReturn::SUCCESS);
-}
 
 /** @brief Cleanup resets resources */
 TEST_F(HardwareInterfaceLifecycleTest, CleanupResetsResources) {
@@ -770,20 +826,6 @@ protected:
   std::vector<hardware_interface::StateInterface::ConstSharedPtr> state_ifaces_;
   std::vector<hardware_interface::CommandInterface::SharedPtr> cmd_ifaces_;
 };
-
-/** @brief Read succeeds */
-TEST_F(HardwareInterfaceMockTest, ReadSucceeds) {
-  rclcpp::Time t(0, 0, RCL_ROS_TIME);
-  rclcpp::Duration d(0, 0);
-  EXPECT_EQ(hw_->read(t, d), return_type::OK);
-}
-
-/** @brief Write succeeds */
-TEST_F(HardwareInterfaceMockTest, WriteSucceeds) {
-  rclcpp::Time t(0, 0, RCL_ROS_TIME);
-  rclcpp::Duration d(0, 0);
-  EXPECT_EQ(hw_->write(t, d), return_type::OK);
-}
 
 /** @brief After activation, position state should be a valid double (not NaN) */
 TEST_F(HardwareInterfaceMockTest, InitialPositionStateIsValid) {
@@ -1279,67 +1321,6 @@ TEST_F(HardwareInterfaceMultiJointTest, ShutdownSucceeds) {
 // on_init: additional validation gaps — invalid string inputs
 // ============================================================
 
-/** @brief Missing motor id returns error */
-TEST(HardwareInterfaceInitTest, MissingMotorIdReturnsError) {
-  sts_hardware_interface::STSHardwareInterface hw;
-  auto info = make_valid_single_motor_info();
-  info.joints[0].parameters.erase("motor_id");
-  EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR);
-}
-
-/** @brief Non-numeric string for a hardware-level parameter → RETURN_ERROR */
-TEST(HardwareInterfaceInitTest, InvalidHardwareParameterStringReturnsError) {
-  sts_hardware_interface::STSHardwareInterface hw;
-  auto info = make_valid_single_motor_info();
-  info.hardware_parameters["baud_rate"] = "not_a_number";
-  EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR);
-}
-
-/** @brief Non-numeric string for a joint-level parameter → RETURN_ERROR */
-TEST(HardwareInterfaceInitTest, InvalidJointParameterStringReturnsError) {
-  sts_hardware_interface::STSHardwareInterface hw;
-  auto info = make_valid_single_motor_info();
-  info.joints[0].parameters["min_position"] = "not_a_number";
-  EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR);
-}
-
-/** @brief max_velocity > 0 → sets joints_[i].has_velocity_limits = true, returns SUCCESS */
-TEST(HardwareInterfaceInitTest, ValidMaxVelocitySetsLimitSucceeds) {
-  sts_hardware_interface::STSHardwareInterface hw;
-  auto info = make_valid_single_motor_info();
-  info.joints[0].parameters["max_velocity"] = "5.0";
-  EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
-}
-
-/** @brief max_effort in (0, 1] → sets joints_[i].has_effort_limits = true, returns SUCCESS */
-TEST(HardwareInterfaceInitTest, ValidMaxEffortSetsLimitSucceeds) {
-  sts_hardware_interface::STSHardwareInterface hw;
-  auto info = make_valid_effort_motor_info();
-  info.joints[0].parameters["max_effort"] = "0.5";
-  EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
-}
-
-/** @brief No operating_mode parameter → defaults to MODE_VELOCITY via else branch */
-TEST(HardwareInterfaceInitTest, DefaultOperatingModeUsesVelocityMode) {
-  sts_hardware_interface::STSHardwareInterface hw;
-  hardware_interface::HardwareInfo info{};
-  info.hardware_parameters["serial_port"] = "/dev/ttyACM0";
-  info.hardware_parameters["enable_mock_mode"] = "true";
-
-  hardware_interface::ComponentInfo joint{};
-  joint.name = "default_mode_joint";
-  joint.parameters["motor_id"] = "5";
-  // No operating_mode key — triggers the else branch (line 169-171 in source)
-  hardware_interface::InterfaceInfo v, a;
-  v.name = "velocity";
-  a.name = "acceleration";
-  joint.command_interfaces.push_back(v);
-  joint.command_interfaces.push_back(a);
-  info.joints.push_back(joint);
-
-  EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
-}
-
 // ============================================================
 // on_activate with reset_states_on_activate = false
 // ============================================================
@@ -1734,39 +1715,66 @@ TEST_F(HardwareInterfaceServoMockTest, NegativePositionErrorStepsBackward) {
 // position is required; velocity and acceleration are optional.
 // ============================================================
 
-/** @brief position + velocity → SUCCESS (velocity is optional in MODE_SERVO) */
-TEST(HardwareInterfaceInitTest, ServoModeWithPositionAndVelocity) {
-  sts_hardware_interface::STSHardwareInterface hw;
-  auto info = make_servo_info_with_velocity();
-  EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
-}
+/** @brief command interfaces each operating mode needs */
+TEST(HardwareInterfaceInitTest, CommandInterfaceRequirements) {
+  // ServoModeWithPositionAndVelocity
+  {
+    sts_hardware_interface::STSHardwareInterface hw;
+    auto info = make_servo_info_with_velocity();
+    EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
+  }
+  // ServoModeWithAllInterfaces
+  {
+    sts_hardware_interface::STSHardwareInterface hw;
+    auto info = make_servo_info_with_vel_acc();
+    EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
+  }
+  // ServoModeWithoutPositionReturnsError
+  {
+    sts_hardware_interface::STSHardwareInterface hw;
+    hardware_interface::HardwareInfo info{};
+    info.hardware_parameters["serial_port"] = "/dev/ttyACM0";
+    info.hardware_parameters["enable_mock_mode"] = "true";
 
-/** @brief position + velocity + acceleration → SUCCESS (both extras are optional) */
-TEST(HardwareInterfaceInitTest, ServoModeWithAllInterfaces) {
-  sts_hardware_interface::STSHardwareInterface hw;
-  auto info = make_servo_info_with_vel_acc();
-  EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
-}
+    hardware_interface::ComponentInfo joint{};
+    joint.name = "arm_joint";
+    joint.parameters["motor_id"] = "2";
+    joint.parameters["operating_mode"] = "0";
 
-/** @brief MODE_SERVO without the mandatory position interface → ERROR */
-TEST(HardwareInterfaceInitTest, ServoModeWithoutPositionReturnsError) {
-  sts_hardware_interface::STSHardwareInterface hw;
-  hardware_interface::HardwareInfo info{};
-  info.hardware_parameters["serial_port"] = "/dev/ttyACM0";
-  info.hardware_parameters["enable_mock_mode"] = "true";
+    // Only velocity — position is missing
+    hardware_interface::InterfaceInfo vel_iface{};
+    vel_iface.name = "velocity";
+    joint.command_interfaces.push_back(vel_iface);
 
-  hardware_interface::ComponentInfo joint{};
-  joint.name = "arm_joint";
-  joint.parameters["motor_id"] = "2";
-  joint.parameters["operating_mode"] = "0";
+    info.joints.push_back(joint);
+    EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR);
+  }
+  // VelocityModeWithVelocityOnly
+  {
+    sts_hardware_interface::STSHardwareInterface hw;
+    auto info = make_velocity_info_no_acc();
+    EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
+  }
+  // VelocityModeWithoutVelocityReturnsError
+  {
+    sts_hardware_interface::STSHardwareInterface hw;
+    hardware_interface::HardwareInfo info{};
+    info.hardware_parameters["serial_port"] = "/dev/ttyACM0";
+    info.hardware_parameters["enable_mock_mode"] = "true";
 
-  // Only velocity — position is missing
-  hardware_interface::InterfaceInfo vel_iface{};
-  vel_iface.name = "velocity";
-  joint.command_interfaces.push_back(vel_iface);
+    hardware_interface::ComponentInfo joint{};
+    joint.name = "wheel_joint";
+    joint.parameters["motor_id"] = "1";
+    joint.parameters["operating_mode"] = "1";
 
-  info.joints.push_back(joint);
-  EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR);
+    // Only acceleration — velocity is missing
+    hardware_interface::InterfaceInfo acc_iface{};
+    acc_iface.name = "acceleration";
+    joint.command_interfaces.push_back(acc_iface);
+
+    info.joints.push_back(joint);
+    EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR);
+  }
 }
 
 // ============================================================
@@ -1774,55 +1782,71 @@ TEST(HardwareInterfaceInitTest, ServoModeWithoutPositionReturnsError) {
 // velocity is required; acceleration is optional.
 // ============================================================
 
-/** @brief velocity only (no acceleration) → SUCCESS */
-TEST(HardwareInterfaceInitTest, VelocityModeWithVelocityOnly) {
-  sts_hardware_interface::STSHardwareInterface hw;
-  auto info = make_velocity_info_no_acc();
-  EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
-}
-
-/** @brief MODE_VELOCITY without the mandatory velocity interface → ERROR */
-TEST(HardwareInterfaceInitTest, VelocityModeWithoutVelocityReturnsError) {
-  sts_hardware_interface::STSHardwareInterface hw;
-  hardware_interface::HardwareInfo info{};
-  info.hardware_parameters["serial_port"] = "/dev/ttyACM0";
-  info.hardware_parameters["enable_mock_mode"] = "true";
-
-  hardware_interface::ComponentInfo joint{};
-  joint.name = "wheel_joint";
-  joint.parameters["motor_id"] = "1";
-  joint.parameters["operating_mode"] = "1";
-
-  // Only acceleration — velocity is missing
-  hardware_interface::InterfaceInfo acc_iface{};
-  acc_iface.name = "acceleration";
-  joint.command_interfaces.push_back(acc_iface);
-
-  info.joints.push_back(joint);
-  EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR);
-}
-
 // ============================================================
 // on_init: proportional_acc_deadband parameter validation
 // ============================================================
 
-/** @brief Negative value and non-numeric string both reject */
-TEST(HardwareInterfaceInitTest, InvalidProportionalAccDeadbandReturnsError) {
-  for (const char * val : {"-0.1", "not_a_number"}) {
-    sts_hardware_interface::STSHardwareInterface hw;
-    auto info = make_valid_single_motor_info();
-    info.hardware_parameters["proportional_acc_deadband"] = val;
-    EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR) << "value=\"" << val << "\" should fail";
+/** @brief proportional acceleration and velocity parameters */
+TEST(HardwareInterfaceInitTest, ProportionalParameterValidation) {
+  // InvalidProportionalAccDeadbandReturnsError
+  {
+    for (const char * val : {"-0.1", "not_a_number"}) {
+      sts_hardware_interface::STSHardwareInterface hw;
+      auto info = make_valid_single_motor_info();
+      info.hardware_parameters["proportional_acc_deadband"] = val;
+      EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR) << "value=\"" << val << "\" should fail";
+    }
   }
-}
-
-/** @brief Zero disables the deadband; positive value enables it — both valid */
-TEST(HardwareInterfaceInitTest, ValidProportionalAccDeadbandSucceeds) {
-  for (const char * val : {"0.0", "0.1"}) {
+  // ValidProportionalAccDeadbandSucceeds
+  {
+    for (const char * val : {"0.0", "0.1"}) {
+      sts_hardware_interface::STSHardwareInterface hw;
+      auto info = make_valid_single_motor_info();
+      info.hardware_parameters["proportional_acc_deadband"] = val;
+      EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS) << "value=\"" << val << "\" should succeed";
+    }
+  }
+  // InvalidProportionalVelDeadbandReturnsError
+  {
+    for (const char * val : {"-0.01", "not_a_number"}) {
+      sts_hardware_interface::STSHardwareInterface hw;
+      auto info = make_valid_single_motor_info();
+      info.hardware_parameters["proportional_vel_deadband"] = val;
+      EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR) << "value=\"" << val << "\" should fail";
+    }
+  }
+  // ValidProportionalVelDeadbandSucceeds
+  {
+    for (const char * val : {"0.0", "0.05"}) {
+      sts_hardware_interface::STSHardwareInterface hw;
+      auto info = make_valid_single_motor_info();
+      info.hardware_parameters["proportional_vel_deadband"] = val;
+      EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS) << "value=\"" << val << "\" should succeed";
+    }
+  }
+  // InvalidProportionalVelMaxReturnsError
+  {
+    for (const char * val : {"-1", "3401", "not_a_number"}) {
+      sts_hardware_interface::STSHardwareInterface hw;
+      auto info = make_valid_position_motor_info();
+      info.hardware_parameters["proportional_vel_max"] = val;
+      EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR) << "value=\"" << val << "\" should fail";
+    }
+  }
+  // ProportionalVelMaxZeroSucceeds
+  {
     sts_hardware_interface::STSHardwareInterface hw;
-    auto info = make_valid_single_motor_info();
-    info.hardware_parameters["proportional_acc_deadband"] = val;
-    EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS) << "value=\"" << val << "\" should succeed";
+    auto info = make_valid_position_motor_info();
+    info.hardware_parameters["proportional_vel_max"] = "0";
+    EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
+  }
+  // ProportionalVelMaxWithSingleServoJointWarnsButSucceeds
+  {
+    // joints) but the configuration is still considered valid → SUCCESS
+    sts_hardware_interface::STSHardwareInterface hw;
+    auto info = make_valid_position_motor_info();
+    info.hardware_parameters["proportional_vel_max"] = "500";
+    EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
   }
 }
 
@@ -1830,140 +1854,57 @@ TEST(HardwareInterfaceInitTest, ValidProportionalAccDeadbandSucceeds) {
 // on_init: proportional_vel_deadband parameter validation
 // ============================================================
 
-/** @brief Negative value and non-numeric string both reject */
-TEST(HardwareInterfaceInitTest, InvalidProportionalVelDeadbandReturnsError) {
-  for (const char * val : {"-0.01", "not_a_number"}) {
-    sts_hardware_interface::STSHardwareInterface hw;
-    auto info = make_valid_single_motor_info();
-    info.hardware_parameters["proportional_vel_deadband"] = val;
-    EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR) << "value=\"" << val << "\" should fail";
-  }
-}
-
-/** @brief Zero disables the deadband; positive value enables it — both valid */
-TEST(HardwareInterfaceInitTest, ValidProportionalVelDeadbandSucceeds) {
-  for (const char * val : {"0.0", "0.05"}) {
-    sts_hardware_interface::STSHardwareInterface hw;
-    auto info = make_valid_single_motor_info();
-    info.hardware_parameters["proportional_vel_deadband"] = val;
-    EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS) << "value=\"" << val << "\" should succeed";
-  }
-}
-
 // ============================================================
 // on_init: proportional_vel_max parameter validation
 // Valid range: [0, max_velocity_steps].  Default max_velocity_steps = 3400.
 // ============================================================
 
-/** @brief Negative, exceeding max_velocity_steps (3400), and non-numeric → RETURN_ERROR */
-TEST(HardwareInterfaceInitTest, InvalidProportionalVelMaxReturnsError) {
-  for (const char * val : {"-1", "3401", "not_a_number"}) {
-    sts_hardware_interface::STSHardwareInterface hw;
-    auto info = make_valid_position_motor_info();
-    info.hardware_parameters["proportional_vel_max"] = val;
-    EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR) << "value=\"" << val << "\" should fail";
-  }
-}
-
-/** @brief 0 = disabled; valid regardless of joint count, no warning */
-TEST(HardwareInterfaceInitTest, ProportionalVelMaxZeroSucceeds) {
-  sts_hardware_interface::STSHardwareInterface hw;
-  auto info = make_valid_position_motor_info();
-  info.hardware_parameters["proportional_vel_max"] = "0";
-  EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
-}
-
-/** @brief proportional_vel_max > 0 with only 1 servo joint → WARN (SyncWrite needs >1 */
-TEST(HardwareInterfaceInitTest, ProportionalVelMaxWithSingleServoJointWarnsButSucceeds) {
-  // joints) but the configuration is still considered valid → SUCCESS
-  sts_hardware_interface::STSHardwareInterface hw;
-  auto info = make_valid_position_motor_info();
-  info.hardware_parameters["proportional_vel_max"] = "500";
-  EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
-}
-
 // ============================================================
 // export_command_interfaces: servo mode optional interface exports
 // ============================================================
-
-/** @brief Command interfaces servo mode with velocity and acc */
-TEST(HardwareInterfaceExportTest, CommandInterfacesServoModeWithVelocityAndAcc) {
-  // Mode 0 with position + velocity + acceleration in URDF → exports 3 command interfaces
-  sts_hardware_interface::STSHardwareInterface hw;
-  auto info = make_servo_info_with_vel_acc();
-  ASSERT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
-
-  auto cmd_ifaces = hw.on_export_command_interfaces();
-  EXPECT_EQ(cmd_ifaces.size(), 3u);
-
-  std::vector<std::string> names;
-  for (const auto & iface : cmd_ifaces) {
-    names.push_back(iface->get_interface_name());
-  }
-  EXPECT_NE(std::find(names.begin(), names.end(), "position"), names.end());
-  EXPECT_NE(std::find(names.begin(), names.end(), "velocity"), names.end());
-  EXPECT_NE(std::find(names.begin(), names.end(), "acceleration"), names.end());
-}
-
-/** @brief Mode 1 with velocity-only URDF → exports 1 command interface (velocity only) */
-TEST(HardwareInterfaceExportTest, CommandInterfacesVelocityModeWithoutAcceleration) {
-  sts_hardware_interface::STSHardwareInterface hw;
-  auto info = make_velocity_info_no_acc();
-  ASSERT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
-
-  auto cmd_ifaces = hw.on_export_command_interfaces();
-  EXPECT_EQ(cmd_ifaces.size(), 1u);
-
-  std::vector<std::string> names;
-  for (const auto & iface : cmd_ifaces) {
-    names.push_back(iface->get_interface_name());
-  }
-  EXPECT_NE(std::find(names.begin(), names.end(), "velocity"), names.end());
-  EXPECT_EQ(std::find(names.begin(), names.end(), "acceleration"), names.end());
-}
 
 // ============================================================
 // Readonly joints (no command interfaces)
 // ============================================================
 
-/** @brief A joint with zero command interfaces is valid: it's treated as readonly */
-TEST(HardwareInterfaceReadonlyTest, ReadonlyJointOnInitSucceeds) {
-  // rather than rejected for missing required interfaces.
-  sts_hardware_interface::STSHardwareInterface hw;
-  auto info = make_readonly_joint_info();
-  EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
-}
+/** @brief read-only joints export no command interfaces */
+TEST(HardwareInterfaceReadonlyTest, ReadonlyJointExports) {
+  // ReadonlyJointOnInitSucceeds
+  {
+    // rather than rejected for missing required interfaces.
+    sts_hardware_interface::STSHardwareInterface hw;
+    auto info = make_readonly_joint_info();
+    EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
+  }
+  // ReadonlyJointExportsNoCommandInterfaces
+  {
+    sts_hardware_interface::STSHardwareInterface hw;
+    auto info = make_readonly_joint_info();
+    ASSERT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
 
-/** @brief Readonly joint exports no command interfaces */
-TEST(HardwareInterfaceReadonlyTest, ReadonlyJointExportsNoCommandInterfaces) {
-  sts_hardware_interface::STSHardwareInterface hw;
-  auto info = make_readonly_joint_info();
-  ASSERT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
+    auto cmd_ifaces = hw.on_export_command_interfaces();
+    EXPECT_EQ(cmd_ifaces.size(), 0u);
+  }
+  // ReadonlyJointStillExportsStateInterfaces
+  {
+    sts_hardware_interface::STSHardwareInterface hw;
+    auto info = make_readonly_joint_info();
+    ASSERT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
 
-  auto cmd_ifaces = hw.on_export_command_interfaces();
-  EXPECT_EQ(cmd_ifaces.size(), 0u);
-}
+    auto state_ifaces = hw.on_export_state_interfaces();
+    EXPECT_GT(state_ifaces.size(), 0u);
+  }
+  // MixedReadonlyAndWritableJointsExportCorrectly
+  {
+    // only from the writable joint, state interfaces come from both.
+    sts_hardware_interface::STSHardwareInterface hw;
+    auto info = make_mixed_readonly_info();
+    ASSERT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
 
-/** @brief State is still read every cycle for readonly joints — only writes are skipped */
-TEST(HardwareInterfaceReadonlyTest, ReadonlyJointStillExportsStateInterfaces) {
-  sts_hardware_interface::STSHardwareInterface hw;
-  auto info = make_readonly_joint_info();
-  ASSERT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
-
-  auto state_ifaces = hw.on_export_state_interfaces();
-  EXPECT_GT(state_ifaces.size(), 0u);
-}
-
-/** @brief One readonly joint + one normal velocity joint: command interfaces come */
-TEST(HardwareInterfaceReadonlyTest, MixedReadonlyAndWritableJointsExportCorrectly) {
-  // only from the writable joint, state interfaces come from both.
-  sts_hardware_interface::STSHardwareInterface hw;
-  auto info = make_mixed_readonly_info();
-  ASSERT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
-
-  auto cmd_ifaces = hw.on_export_command_interfaces();
-  EXPECT_EQ(cmd_ifaces.size(), 1u);
-  EXPECT_EQ(cmd_ifaces[0]->get_prefix_name(), "wheel_joint");
+    auto cmd_ifaces = hw.on_export_command_interfaces();
+    EXPECT_EQ(cmd_ifaces.size(), 1u);
+    EXPECT_EQ(cmd_ifaces[0]->get_prefix_name(), "wheel_joint");
+  }
 }
 
 /** @brief Readonly joint full lifecycle succeeds */
@@ -1996,50 +1937,104 @@ TEST_F(HardwareInterfaceLifecycleTest, ReadonlyJointFullLifecycleSucceeds) {
 // all three are ignored (with a warning) in Mode 2 (PWM).
 // ============================================================
 
-/** @brief Invalid pid coefficient returns error */
-TEST(HardwareInterfaceInitTest, InvalidPidCoefficientReturnsError) {
-  for (const char * param : {"p_coefficient", "d_coefficient", "i_coefficient"}) {
-    for (const char * val : {"-1", "256", "not_a_number"}) {
-      sts_hardware_interface::STSHardwareInterface hw;
-      auto info = make_valid_position_motor_info();  // mode 0: all three apply
-      info.joints[0].parameters[param] = val;
-      EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR)
-        << param << "=\"" << val << "\" should fail";
+/** @brief PID, protection current, overload torque and return delay */
+TEST(HardwareInterfaceInitTest, ServoRegisterParameterValidation) {
+  // InvalidPidCoefficientReturnsError
+  {
+    for (const char * param : {"p_coefficient", "d_coefficient", "i_coefficient"}) {
+      for (const char * val : {"-1", "256", "not_a_number"}) {
+        sts_hardware_interface::STSHardwareInterface hw;
+        auto info = make_valid_position_motor_info();  // mode 0: all three apply
+        info.joints[0].parameters[param] = val;
+        EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR)
+          << param << "=\"" << val << "\" should fail";
+      }
     }
   }
-}
-
-/** @brief Valid pid coefficient succeeds */
-TEST(HardwareInterfaceInitTest, ValidPidCoefficientSucceeds) {
-  for (const char * param : {"p_coefficient", "d_coefficient", "i_coefficient"}) {
-    for (const char * val : {"0", "128", "255"}) {
-      sts_hardware_interface::STSHardwareInterface hw;
-      auto info = make_valid_position_motor_info();
-      info.joints[0].parameters[param] = val;
-      EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS)
-        << param << "=\"" << val << "\" should succeed";
+  // ValidPidCoefficientSucceeds
+  {
+    for (const char * param : {"p_coefficient", "d_coefficient", "i_coefficient"}) {
+      for (const char * val : {"0", "128", "255"}) {
+        sts_hardware_interface::STSHardwareInterface hw;
+        auto info = make_valid_position_motor_info();
+        info.joints[0].parameters[param] = val;
+        EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS)
+          << param << "=\"" << val << "\" should succeed";
+      }
     }
   }
-}
-
-/** @brief Mode 1 has no D register; a d_coefficient param is accepted with a warning, */
-TEST(HardwareInterfaceInitTest, DCoefficientInVelocityModeIsIgnoredNotRejected) {
-  // not rejected.
-  sts_hardware_interface::STSHardwareInterface hw;
-  auto info = make_valid_single_motor_info();  // mode 1
-  info.joints[0].parameters["d_coefficient"] = "100";
-  EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
-}
-
-/** @brief Mode 2 (PWM) has no PID registers at all; all three params are accepted */
-TEST(HardwareInterfaceInitTest, PidCoefficientsInPwmModeAreIgnoredNotRejected) {
-  // with a warning, not rejected — even an otherwise-out-of-range value.
-  sts_hardware_interface::STSHardwareInterface hw;
-  auto info = make_valid_effort_motor_info();  // mode 2
-  info.joints[0].parameters["p_coefficient"] = "999";
-  info.joints[0].parameters["d_coefficient"] = "999";
-  info.joints[0].parameters["i_coefficient"] = "999";
-  EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
+  // DCoefficientInVelocityModeIsIgnoredNotRejected
+  {
+    // not rejected.
+    sts_hardware_interface::STSHardwareInterface hw;
+    auto info = make_valid_single_motor_info();  // mode 1
+    info.joints[0].parameters["d_coefficient"] = "100";
+    EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
+  }
+  // PidCoefficientsInPwmModeAreIgnoredNotRejected
+  {
+    // with a warning, not rejected — even an otherwise-out-of-range value.
+    sts_hardware_interface::STSHardwareInterface hw;
+    auto info = make_valid_effort_motor_info();  // mode 2
+    info.joints[0].parameters["p_coefficient"] = "999";
+    info.joints[0].parameters["d_coefficient"] = "999";
+    info.joints[0].parameters["i_coefficient"] = "999";
+    EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
+  }
+  // InvalidProtectionCurrentReturnsError
+  {
+    for (const char * val : {"-1", "65536", "not_a_number"}) {
+      sts_hardware_interface::STSHardwareInterface hw;
+      auto info = make_valid_single_motor_info();
+      info.joints[0].parameters["protection_current"] = val;
+      EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR) << "value=\"" << val << "\" should fail";
+    }
+  }
+  // ValidProtectionCurrentSucceeds
+  {
+    for (const char * val : {"0", "462", "65535"}) {
+      sts_hardware_interface::STSHardwareInterface hw;
+      auto info = make_valid_single_motor_info();
+      info.joints[0].parameters["protection_current"] = val;
+      EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS) << "value=\"" << val << "\" should succeed";
+    }
+  }
+  // InvalidOverloadTorqueReturnsError
+  {
+    for (const char * val : {"-1", "255", "not_a_number"}) {
+      sts_hardware_interface::STSHardwareInterface hw;
+      auto info = make_valid_single_motor_info();
+      info.joints[0].parameters["overload_torque"] = val;
+      EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR) << "value=\"" << val << "\" should fail";
+    }
+  }
+  // ValidOverloadTorqueSucceeds
+  {
+    for (const char * val : {"0", "128", "254"}) {
+      sts_hardware_interface::STSHardwareInterface hw;
+      auto info = make_valid_single_motor_info();
+      info.joints[0].parameters["overload_torque"] = val;
+      EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS) << "value=\"" << val << "\" should succeed";
+    }
+  }
+  // InvalidReturnDelayReturnsError
+  {
+    for (const char * val : {"-1", "255", "not_a_number"}) {
+      sts_hardware_interface::STSHardwareInterface hw;
+      auto info = make_valid_single_motor_info();
+      info.joints[0].parameters["return_delay"] = val;
+      EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR) << "value=\"" << val << "\" should fail";
+    }
+  }
+  // ValidReturnDelaySucceeds
+  {
+    for (const char * val : {"0", "128", "254"}) {
+      sts_hardware_interface::STSHardwareInterface hw;
+      auto info = make_valid_single_motor_info();
+      info.joints[0].parameters["return_delay"] = val;
+      EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS) << "value=\"" << val << "\" should succeed";
+    }
+  }
 }
 
 // ============================================================
@@ -2047,46 +2042,6 @@ TEST(HardwareInterfaceInitTest, PidCoefficientsInPwmModeAreIgnoredNotRejected) {
 // protection_current: [0, 65535]; overload_torque: [0, 254]; return_delay: [0, 254].
 // All modes, all optional — absent means "don't touch EEPROM".
 // ============================================================
-
-/** @brief Invalid protection current returns error */
-TEST(HardwareInterfaceInitTest, InvalidProtectionCurrentReturnsError) {
-  for (const char * val : {"-1", "65536", "not_a_number"}) {
-    sts_hardware_interface::STSHardwareInterface hw;
-    auto info = make_valid_single_motor_info();
-    info.joints[0].parameters["protection_current"] = val;
-    EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR) << "value=\"" << val << "\" should fail";
-  }
-}
-
-/** @brief Valid protection current succeeds */
-TEST(HardwareInterfaceInitTest, ValidProtectionCurrentSucceeds) {
-  for (const char * val : {"0", "462", "65535"}) {
-    sts_hardware_interface::STSHardwareInterface hw;
-    auto info = make_valid_single_motor_info();
-    info.joints[0].parameters["protection_current"] = val;
-    EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS) << "value=\"" << val << "\" should succeed";
-  }
-}
-
-/** @brief Invalid overload torque returns error */
-TEST(HardwareInterfaceInitTest, InvalidOverloadTorqueReturnsError) {
-  for (const char * val : {"-1", "255", "not_a_number"}) {
-    sts_hardware_interface::STSHardwareInterface hw;
-    auto info = make_valid_single_motor_info();
-    info.joints[0].parameters["overload_torque"] = val;
-    EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR) << "value=\"" << val << "\" should fail";
-  }
-}
-
-/** @brief Valid overload torque succeeds */
-TEST(HardwareInterfaceInitTest, ValidOverloadTorqueSucceeds) {
-  for (const char * val : {"0", "128", "254"}) {
-    sts_hardware_interface::STSHardwareInterface hw;
-    auto info = make_valid_single_motor_info();
-    info.joints[0].parameters["overload_torque"] = val;
-    EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS) << "value=\"" << val << "\" should succeed";
-  }
-}
 
 /**
  * @brief Different STS models and operating modes on one bus, each with its own speed and protection
@@ -2124,26 +2079,6 @@ TEST(HardwareInterfaceInitTest, MixedModelsAndModesOnOneBusSucceed) {
   EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
 }
 
-/** @brief Invalid return delay returns error */
-TEST(HardwareInterfaceInitTest, InvalidReturnDelayReturnsError) {
-  for (const char * val : {"-1", "255", "not_a_number"}) {
-    sts_hardware_interface::STSHardwareInterface hw;
-    auto info = make_valid_single_motor_info();
-    info.joints[0].parameters["return_delay"] = val;
-    EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR) << "value=\"" << val << "\" should fail";
-  }
-}
-
-/** @brief Valid return delay succeeds */
-TEST(HardwareInterfaceInitTest, ValidReturnDelaySucceeds) {
-  for (const char * val : {"0", "128", "254"}) {
-    sts_hardware_interface::STSHardwareInterface hw;
-    auto info = make_valid_single_motor_info();
-    info.joints[0].parameters["return_delay"] = val;
-    EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS) << "value=\"" << val << "\" should succeed";
-  }
-}
-
 // ============================================================
 // on_init: internal tuning register validation
 // internal_max_vel: [0, 254]; internal_max_acc: [0, 254];
@@ -2151,83 +2086,105 @@ TEST(HardwareInterfaceInitTest, ValidReturnDelaySucceeds) {
 // All modes, all optional — absent means "don't touch EEPROM".
 // ============================================================
 
-/** @brief Invalid internal max vel returns error */
-TEST(HardwareInterfaceInitTest, InvalidInternalMaxVelReturnsError) {
-  for (const char * val : {"-1", "255", "not_a_number"}) {
-    sts_hardware_interface::STSHardwareInterface hw;
-    auto info = make_valid_single_motor_info();
-    info.joints[0].parameters["internal_max_vel"] = val;
-    EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR) << "value=\"" << val << "\" should fail";
+/** @brief internal velocity, acceleration, control period and deadband */
+TEST(HardwareInterfaceInitTest, InternalControlParameterValidation) {
+  // InvalidInternalMaxVelReturnsError
+  {
+    for (const char * val : {"-1", "255", "not_a_number"}) {
+      sts_hardware_interface::STSHardwareInterface hw;
+      auto info = make_valid_single_motor_info();
+      info.joints[0].parameters["internal_max_vel"] = val;
+      EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR) << "value=\"" << val << "\" should fail";
+    }
   }
-}
-
-/** @brief Valid internal max vel succeeds */
-TEST(HardwareInterfaceInitTest, ValidInternalMaxVelSucceeds) {
-  for (const char * val : {"0", "68", "254"}) {
-    sts_hardware_interface::STSHardwareInterface hw;
-    auto info = make_valid_single_motor_info();
-    info.joints[0].parameters["internal_max_vel"] = val;
-    EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS) << "value=\"" << val << "\" should succeed";
+  // ValidInternalMaxVelSucceeds
+  {
+    for (const char * val : {"0", "68", "254"}) {
+      sts_hardware_interface::STSHardwareInterface hw;
+      auto info = make_valid_single_motor_info();
+      info.joints[0].parameters["internal_max_vel"] = val;
+      EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS) << "value=\"" << val << "\" should succeed";
+    }
   }
-}
-
-/** @brief Invalid internal max acc returns error */
-TEST(HardwareInterfaceInitTest, InvalidInternalMaxAccReturnsError) {
-  for (const char * val : {"-1", "255", "not_a_number"}) {
-    sts_hardware_interface::STSHardwareInterface hw;
-    auto info = make_valid_single_motor_info();
-    info.joints[0].parameters["internal_max_acc"] = val;
-    EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR) << "value=\"" << val << "\" should fail";
+  // InvalidInternalMaxAccReturnsError
+  {
+    for (const char * val : {"-1", "255", "not_a_number"}) {
+      sts_hardware_interface::STSHardwareInterface hw;
+      auto info = make_valid_single_motor_info();
+      info.joints[0].parameters["internal_max_acc"] = val;
+      EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR) << "value=\"" << val << "\" should fail";
+    }
   }
-}
-
-/** @brief Valid internal max acc succeeds */
-TEST(HardwareInterfaceInitTest, ValidInternalMaxAccSucceeds) {
-  for (const char * val : {"0", "50", "254"}) {
-    sts_hardware_interface::STSHardwareInterface hw;
-    auto info = make_valid_single_motor_info();
-    info.joints[0].parameters["internal_max_acc"] = val;
-    EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS) << "value=\"" << val << "\" should succeed";
+  // ValidInternalMaxAccSucceeds
+  {
+    for (const char * val : {"0", "50", "254"}) {
+      sts_hardware_interface::STSHardwareInterface hw;
+      auto info = make_valid_single_motor_info();
+      info.joints[0].parameters["internal_max_acc"] = val;
+      EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS) << "value=\"" << val << "\" should succeed";
+    }
   }
-}
-
-/** @brief Invalid internal acc coeff returns error */
-TEST(HardwareInterfaceInitTest, InvalidInternalAccCoeffReturnsError) {
-  for (const char * val : {"-1", "255", "not_a_number"}) {
-    sts_hardware_interface::STSHardwareInterface hw;
-    auto info = make_valid_single_motor_info();
-    info.joints[0].parameters["internal_acc_coeff"] = val;
-    EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR) << "value=\"" << val << "\" should fail";
+  // InvalidInternalAccCoeffReturnsError
+  {
+    for (const char * val : {"-1", "255", "not_a_number"}) {
+      sts_hardware_interface::STSHardwareInterface hw;
+      auto info = make_valid_single_motor_info();
+      info.joints[0].parameters["internal_acc_coeff"] = val;
+      EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR) << "value=\"" << val << "\" should fail";
+    }
   }
-}
-
-/** @brief Valid internal acc coeff succeeds */
-TEST(HardwareInterfaceInitTest, ValidInternalAccCoeffSucceeds) {
-  for (const char * val : {"0", "1", "100", "254"}) {
-    sts_hardware_interface::STSHardwareInterface hw;
-    auto info = make_valid_single_motor_info();
-    info.joints[0].parameters["internal_acc_coeff"] = val;
-    EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS) << "value=\"" << val << "\" should succeed";
+  // ValidInternalAccCoeffSucceeds
+  {
+    for (const char * val : {"0", "1", "100", "254"}) {
+      sts_hardware_interface::STSHardwareInterface hw;
+      auto info = make_valid_single_motor_info();
+      info.joints[0].parameters["internal_acc_coeff"] = val;
+      EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS) << "value=\"" << val << "\" should succeed";
+    }
   }
-}
-
-/** @brief Invalid internal control period returns error */
-TEST(HardwareInterfaceInitTest, InvalidInternalControlPeriodReturnsError) {
-  for (const char * val : {"-1", "0", "255", "not_a_number"}) {
-    sts_hardware_interface::STSHardwareInterface hw;
-    auto info = make_valid_single_motor_info();
-    info.joints[0].parameters["internal_control_period"] = val;
-    EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR) << "value=\"" << val << "\" should fail";
+  // InvalidInternalControlPeriodReturnsError
+  {
+    for (const char * val : {"-1", "0", "255", "not_a_number"}) {
+      sts_hardware_interface::STSHardwareInterface hw;
+      auto info = make_valid_single_motor_info();
+      info.joints[0].parameters["internal_control_period"] = val;
+      EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR) << "value=\"" << val << "\" should fail";
+    }
   }
-}
-
-/** @brief Valid internal control period succeeds */
-TEST(HardwareInterfaceInitTest, ValidInternalControlPeriodSucceeds) {
-  for (const char * val : {"1", "10", "20", "254"}) {
+  // ValidInternalControlPeriodSucceeds
+  {
+    for (const char * val : {"1", "10", "20", "254"}) {
+      sts_hardware_interface::STSHardwareInterface hw;
+      auto info = make_valid_single_motor_info();
+      info.joints[0].parameters["internal_control_period"] = val;
+      EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS) << "value=\"" << val << "\" should succeed";
+    }
+  }
+  // InvalidDeadbandReturnsError
+  {
+    for (const char * val : {"-1", "256", "not_a_number"}) {
+      sts_hardware_interface::STSHardwareInterface hw;
+      auto info = make_valid_position_motor_info();  // mode 0
+      info.joints[0].parameters["deadband"] = val;
+      EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR) << "value=\"" << val << "\" should fail";
+    }
+  }
+  // ValidDeadbandSucceeds
+  {
+    for (const char * val : {"0", "128", "255"}) {
+      sts_hardware_interface::STSHardwareInterface hw;
+      auto info = make_valid_position_motor_info();  // mode 0
+      info.joints[0].parameters["deadband"] = val;
+      EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS) << "value=\"" << val << "\" should succeed";
+    }
+  }
+  // DeadbandOutsideModeZeroIsIgnoredNotRejected
+  {
+    // warning, not rejected — even an otherwise-out-of-range value.
     sts_hardware_interface::STSHardwareInterface hw;
-    auto info = make_valid_single_motor_info();
-    info.joints[0].parameters["internal_control_period"] = val;
-    EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS) << "value=\"" << val << "\" should succeed";
+    auto info = make_valid_single_motor_info();  // mode 1
+    info.joints[0].parameters["deadband"] = "999";
+    EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
   }
 }
 
@@ -2236,35 +2193,6 @@ TEST(HardwareInterfaceInitTest, ValidInternalControlPeriodSucceeds) {
 // Valid range: [0, 255]. Mode 0 (servo) only; ignored (with a warning),
 // not rejected, in Mode 1/2.
 // ============================================================
-
-/** @brief Invalid deadband returns error */
-TEST(HardwareInterfaceInitTest, InvalidDeadbandReturnsError) {
-  for (const char * val : {"-1", "256", "not_a_number"}) {
-    sts_hardware_interface::STSHardwareInterface hw;
-    auto info = make_valid_position_motor_info();  // mode 0
-    info.joints[0].parameters["deadband"] = val;
-    EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR) << "value=\"" << val << "\" should fail";
-  }
-}
-
-/** @brief Valid deadband succeeds */
-TEST(HardwareInterfaceInitTest, ValidDeadbandSucceeds) {
-  for (const char * val : {"0", "128", "255"}) {
-    sts_hardware_interface::STSHardwareInterface hw;
-    auto info = make_valid_position_motor_info();  // mode 0
-    info.joints[0].parameters["deadband"] = val;
-    EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS) << "value=\"" << val << "\" should succeed";
-  }
-}
-
-/** @brief Mode 1 has no position dead-zone concept; deadband is accepted with a */
-TEST(HardwareInterfaceInitTest, DeadbandOutsideModeZeroIsIgnoredNotRejected) {
-  // warning, not rejected — even an otherwise-out-of-range value.
-  sts_hardware_interface::STSHardwareInterface hw;
-  auto info = make_valid_single_motor_info();  // mode 1
-  info.joints[0].parameters["deadband"] = "999";
-  EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
-}
 
 // ============================================================
 // /one_key_calibration service
