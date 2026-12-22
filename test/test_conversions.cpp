@@ -301,6 +301,43 @@ TEST(ConversionsTest, RadSToRawSpeedConversions) {
 
 // ---- custom center ----
 
+// ---- direction inversion (direction = -1) ----
+
+/** @brief Position conversion with direction = -1 flips sign around center */
+TEST(ConversionsTest, DirectionInverted_Position) {
+  EXPECT_NEAR(raw_position_to_radians(2048, 2048, -1), 0.0, 1e-6);
+  EXPECT_NEAR(raw_position_to_radians(0, 2048, -1), -2048.0 * (2.0 * M_PI / 4096.0), 1e-6);
+  EXPECT_NEAR(raw_position_to_radians(4095, 2048, -1), 2047.0 * (2.0 * M_PI / 4096.0), 1e-6);
+  EXPECT_EQ(radians_to_raw_position(0.0, 2048, -1), 2048);
+  EXPECT_NEAR(radians_to_raw_position(2.0, 2048, -1), 3352, 1);
+  EXPECT_NEAR(radians_to_raw_position(-2.0, 2048, -1), 744, 1);
+  for (double rad : {-2.0, -1.0, -0.1, 0.0, 0.1, 1.0, 2.0}) {
+    int raw = radians_to_raw_position(rad, 2048, -1);
+    double recovered = raw_position_to_radians(raw, 2048, -1);
+    EXPECT_NEAR(recovered, rad, 2.0 * M_PI / 4096.0 + 1e-9)
+      << "Inverted roundtrip error too large at rad=" << rad;
+  }
+  const auto [lo, hi] = position_limits_to_raw(-1.65806, 1.65806, 2048, -1);
+  EXPECT_EQ(lo, 967);
+  EXPECT_EQ(hi, 3129);
+  EXPECT_LT(lo, hi);
+}
+
+/** @brief Velocity and PWM conversions with direction = -1 preserve raw sign */
+TEST(ConversionsTest, DirectionInverted_VelocityAndPwm) {
+  EXPECT_GT(raw_velocity_to_rad_s(100, -1), 0.0);
+  EXPECT_LT(raw_velocity_to_rad_s(-100, -1), 0.0);
+  EXPECT_GT(rad_s_to_raw_velocity(1.0, TEST_MAX_VEL_STEPS, -1), 0);
+  EXPECT_LT(rad_s_to_raw_velocity(-1.0, TEST_MAX_VEL_STEPS, -1), 0);
+  for (int raw : {-500, -100, 0, 100, 500}) {
+    double rad_s = raw_velocity_to_rad_s(raw, -1);
+    EXPECT_EQ(rad_s_to_raw_velocity(rad_s, TEST_MAX_VEL_STEPS, -1), raw);
+  }
+  EXPECT_EQ(effort_to_raw_pwm(1.0, -1), 1000);
+  EXPECT_EQ(effort_to_raw_pwm(-1.0, -1), -1000);
+  EXPECT_EQ(effort_to_raw_pwm(0.5, -1), 500);
+}
+
 // ---- decode_servo_error ----
 
 /** @brief servo error bits and model and firmware identity */

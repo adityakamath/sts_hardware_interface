@@ -293,6 +293,7 @@ private:
     double effort_max = 1.0;
     bool has_effort_limits = false;
     int position_center = conversions::STS_DEFAULT_CENTER;  // Raw step for 0 rad
+    int direction = 1;                                      // 1 = default (REP-103), -1 = inverted
     int max_velocity_steps = DEFAULT_MAX_VELOCITY_STEPS;    // Motor max velocity, steps/s (model-dependent)
     std::optional<double> initial_position;                 // Mode 0 only (rad): initial position command; unset = 0.0
     std::array<std::optional<int>, EEPROM_REG_COUNT> eeprom;  // Unset = leave the servo's value alone
