@@ -1,0 +1,88 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="single_hls_motor_position">
+
+  <!-- Arguments -->
+  <xacro:arg name="serial_port" default="/dev/ttyACM0"/>
+  <xacro:arg name="motor_id" default="1"/>
+  <xacro:arg name="baud_rate" default="1000000"/>
+  <xacro:arg name="use_mock" default="false"/>
+
+  <xacro:arg name="current_limit" default="2.0"/>
+  <xacro:arg name="multi_turn" default="false"/>  <!-- two turns each way -->
+  <!-- A multi-turn joint stays "revolute": controllers wrap the angle of a "continuous" one. -->
+  <xacro:property name="multi_turn" value="${'$(arg multi_turn)'.lower() == 'true'}"/>
+  <xacro:property name="lower" value="${-12.566 if multi_turn else 0.0}"/>
+  <xacro:property name="upper" value="${12.566 if multi_turn else 6.283}"/>
+
+  <!-- Robot description -->
+  <link name="base_link"/>
+
+  <link name="arm_link"/>
+
+  <joint name="arm_joint" type="revolute">
+    <parent link="base_link"/>
+    <child link="arm_link"/>
+    <origin xyz="0 0 0" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <limit lower="${lower}" upper="${upper}" effort="4.9" velocity="7.8"/>
+  </joint>
+
+  <!-- ros2_control hardware interface -->
+  <ros2_control name="sts_system" type="system">
+    <hardware>
+      <plugin>sts_hardware_interface/STSHardwareInterface</plugin>
+
+      <!-- Required Parameters -->
+      <param name="serial_port">$(arg serial_port)</param>  <!-- Serial port path (e.g., /dev/ttyACM0) -->
+
+      <!-- Optional Hardware Parameters (with defaults shown) -->
+      <param name="baud_rate">$(arg baud_rate)</param>  <!-- Baud rate: 9600-1000000 (default: 1000000) -->
+      <param name="communication_timeout_ms">100</param>  <!-- Serial timeout: 1-1000 ms (default: 100) -->
+      <param name="use_sync_write">false</param>  <!-- Enable SyncWrite for multi-motor setups (default: true, disabled for single motor) -->
+      <param name="enable_mock_mode">$(arg use_mock)</param>  <!-- Simulation mode without hardware (default: false) -->
+      <param name="reset_states_on_activate">false</param>  <!-- Reset position/velocity to zero on activation (default: true) -->
+      <param name="hold_position_on_activate">true</param>  <!-- Seed position-mode commands from the real position on activation so servos hold still (default: false) -->
+    </hardware>
+
+    <joint name="arm_joint">
+      <!-- Required Joint Parameters -->
+      <param name="motor_id">$(arg motor_id)</param>  <!-- Motor ID on serial bus: 1-253 -->
+      <param name="motor_series">hls</param>  <!-- sts (default) or hls -->
+      <param name="multi_turn">${'true' if multi_turn else 'false'}</param>
+      <param name="current_limit">$(arg current_limit)</param>  <!-- Current limit (A); too low also limits speed -->
+
+      <!-- Optional Joint Parameters (with defaults shown) -->
+      <param name="operating_mode">0</param>  <!-- 0=Position, 1=Velocity, 2=Constant current, 3=PWM -->
+      <param name="min_position">${lower}</param>  <!-- Min position limit in radians (default: 0.0) -->
+      <param name="max_position">${upper}</param>  <!-- Max position limit in radians (default: 6.283, 2π) -->
+      <param name="max_velocity_steps">5100</param>  <!-- Motor's max velocity in steps/s: HLS3950M=5100 (default for hls: 5100) -->
+      <param name="max_velocity">7.8</param>  <!-- Max velocity limit in rad/s (HLS3950M max at 12 V) -->
+      <!-- <param name="position_center_steps">4095</param> -->  <!-- Motor step mapped to 0 rad: 0-4095 (default: 4095 → [0, 2π); set to 2048 for [−π, +π]) -->
+
+      <!-- Optional EEPROM parameters (omit any line to preserve the existing EEPROM value): -->
+      <!-- <param name="p_coefficient">32</param> -->   <!-- P gain (0-255): addr 21 -->
+      <!-- <param name="d_coefficient">32</param> -->   <!-- D gain (0-255): addr 22 -->
+      <!-- <param name="i_coefficient">0</param> -->    <!-- I gain (0-255): addr 23 -->
+      <!-- <param name="protection_current">462</param> -->  <!-- Hardware current cutoff (0-2047, 6.5mA units; 462 ≈ 3.0A): addr 28/29 -->
+      <!-- <param name="deadband">1</param> -->              <!-- Position insensitive-area (0-16): addr 26/27, position mode only -->
+      <!-- Optional HLS parameter: -->
+      <!-- <param name="torque_limit">0.5</param> -->        <!-- 0..1 of stall torque: addr 48 (not persistent) -->
+
+      <!-- Command Interfaces (Mode 0: Position) -->
+      <command_interface name="position"/>  <!-- Target position in radians -->
+      <command_interface name="velocity"/>  <!-- Max speed in rad/s -->
+      <command_interface name="acceleration"/>  <!-- Acceleration value: 0-254 (unitless protocol value) -->
+      <command_interface name="current_limit"/>  <!-- Optional: lower the current limit at run time (A) -->
+
+      <!-- State Interfaces (always exported, declarations optional but recommended) -->
+      <state_interface name="position"/>  <!-- Current position (radians) -->
+      <state_interface name="velocity"/>  <!-- Current velocity (rad/s) -->
+      <state_interface name="effort"/>  <!-- Motor load (-1.0 to +1.0, normalized) -->
+      <state_interface name="voltage"/>  <!-- Supply voltage (volts) -->
+      <state_interface name="temperature"/>  <!-- Internal temperature (°C) -->
+      <state_interface name="current"/>  <!-- Motor current draw (amperes) -->
+      <state_interface name="is_moving"/>  <!-- Motion status (1.0=moving, 0.0=stopped) -->
+    </joint>
+  </ros2_control>
+
+</robot>

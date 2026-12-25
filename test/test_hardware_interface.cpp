@@ -2336,6 +2336,74 @@ TEST_F(HardwareInterfaceMockTest, VelocityModeMotorCanBeExplicitlyCalibrated) {
   EXPECT_TRUE(res->accepted);
 }
 
+// ---- HLS servos (motor_series) ----
+
+/// A single HLS joint in the given mode with the command interfaces that mode needs.
+static hardware_interface::HardwareInfo make_hls_info(int mode)
+{
+  auto info = mode == 0 ? make_valid_position_motor_info() :
+    mode == 1 ? make_valid_single_motor_info() : make_valid_effort_motor_info();
+  info.joints[0].parameters["operating_mode"] = std::to_string(mode);
+  info.joints[0].parameters["motor_series"] = "hls";
+  return info;
+}
+
+TEST(HlsInit, AcceptsAllFourModes)
+{
+  for (int mode = 0; mode <= 3; ++mode) {
+    sts_hardware_interface::STSHardwareInterface hw;
+    EXPECT_EQ(init_hw(hw, make_hls_info(mode)), CallbackReturn::SUCCESS) << "mode " << mode;
+  }
+}
+
+TEST(HlsInit, RejectsSettingsThatDoNotFitTheSeries)
+{
+  const std::vector<std::pair<std::string, std::string>> bad = {
+    {"motor_series", "scs"}, {"overload_torque", "80"}, {"return_delay", "0"},
+    {"internal_max_vel", "1"}, {"deadband", "17"}, {"protection_current", "3000"},
+    {"current_limit", "0"}, {"current_limit", "abc"}, {"torque_limit", "1.5"}};
+  for (const auto & [param, value] : bad) {
+    sts_hardware_interface::STSHardwareInterface hw;
+    auto info = make_hls_info(0);
+    info.joints[0].parameters[param] = value;
+    EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR) << param << "=" << value;
+  }
+}
+
+TEST(HlsInit, StsRejectsHlsOnlySettings)
+{
+  for (const auto & [param, value] : std::vector<std::pair<std::string, std::string>>{
+      {"operating_mode", "3"}, {"current_limit", "1.0"}, {"torque_limit", "0.5"}, {"multi_turn", "true"}})
+  {
+    sts_hardware_interface::STSHardwareInterface hw;
+    auto info = make_valid_effort_motor_info();
+    info.joints[0].parameters[param] = value;
+    EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR) << param;
+  }
+}
+
+TEST(HlsInit, AcceptsHlsSettings)
+{
+  sts_hardware_interface::STSHardwareInterface hw;
+  auto info = make_hls_info(0);
+  info.joints[0].parameters["current_limit"] = "1.5";
+  info.joints[0].parameters["torque_limit"] = "0.5";
+  info.joints[0].parameters["multi_turn"] = "true";
+  info.joints[0].parameters["p_coefficient"] = "32";
+  hardware_interface::InterfaceInfo limit{};
+  limit.name = "current_limit";
+  info.joints[0].command_interfaces.push_back(limit);
+  EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
+}
+
+TEST(HlsInit, SharesOneBusWithSts)
+{
+  sts_hardware_interface::STSHardwareInterface hw;
+  auto info = make_hls_info(2);
+  info.joints.push_back(make_valid_position_motor_info().joints[0]);
+  EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
+}
+
 int main(int argc, char ** argv)
 {
   rclcpp::init(argc, argv);

@@ -582,6 +582,18 @@ Edit `config/motor_diagnostics_config.yaml` to set warning/error levels for volt
 
 ---
 
+## HLS servos
+
+See [HLS servos](../README.md#hls-servos) for the modes, parameters and warnings.
+
+```bash
+ros2 launch sts_hardware_interface single_hls_motor_position.launch.py use_mock:=true
+ros2 launch sts_hardware_interface single_hls_motor_velocity.launch.py
+ros2 topic pub -r 10 /velocity_controller/commands std_msgs/msg/Float64MultiArray "data: [2.0]"
+```
+
+---
+
 ## Running the Test Suite
 
 The package includes a full test suite that runs without physical hardware — no serial port or motors needed.

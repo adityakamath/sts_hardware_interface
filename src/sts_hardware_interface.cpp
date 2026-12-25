@@ -31,10 +31,19 @@ constexpr u8 SYNC_READ_FEEDBACK_LEN = SMS_STS_PRESENT_CURRENT_H - SMS_STS_PRESEN
   return std::nullopt;
 }
 
-/// The SDK keeps its serial handle protected; the crash handler needs it to write torque off.
+/// The SDK keeps its serial handle and raw packet calls protected. The crash handler needs
+/// the handle, and HLS calibration is an instruction the SDK has no function for.
 struct SdkPort : SMS_STS
 {
   int fd_for_crash_handler() const {return fd;}
+
+  int hls_calibrate(u8 id)
+  {
+    rFlushSCS();
+    writeBuf(id, 0, nullptr, 0, hls::INST_POSITION_CALIBRATION);
+    wFlushSCS();
+    return Ack(id);
+  }
 };
 }  // namespace
 
@@ -60,29 +69,30 @@ STSHardwareInterface::eeprom_specs()
   constexpr unsigned kAllModes = (1u << MODE_SERVO) | (1u << MODE_VELOCITY) | (1u << MODE_PWM);
   constexpr unsigned kServoOnly = 1u << MODE_SERVO;
   constexpr unsigned kServoVelocity = (1u << MODE_SERVO) | (1u << MODE_VELOCITY);
+  constexpr unsigned kAnyMode = kAllModes | (1u << hls::MODE_PWM);
   static const std::array<EepromSpec, EEPROM_REG_COUNT> specs = {{
-    {EEPROM_P_COEF, "p_coefficient", 0, 255, kServoVelocity, "WritePCoef",  // addr 21 (mode 0) / 37 (mode 1)
+    {EEPROM_P_COEF, "p_coefficient", 0, 255, kServoVelocity, 255, "WritePCoef",  // addr 21 (mode 0) / 37 (mode 1)
       [](SMS_STS & s, int id, int mode, int v) { return s.WritePCoef(id, static_cast<u8>(mode), static_cast<u8>(v)); }},
-    {EEPROM_D_COEF, "d_coefficient", 0, 255, kServoOnly, "WriteDCoef",  // addr 22
+    {EEPROM_D_COEF, "d_coefficient", 0, 255, kServoOnly, 255, "WriteDCoef",  // addr 22
       [](SMS_STS & s, int id, int, int v) { return s.WriteDCoef(id, static_cast<u8>(v)); }},
-    {EEPROM_I_COEF, "i_coefficient", 0, 255, kServoVelocity, "WriteICoef",  // addr 23 (mode 0) / 39 (mode 1)
+    {EEPROM_I_COEF, "i_coefficient", 0, 255, kServoVelocity, 255, "WriteICoef",  // addr 23 (mode 0) / 39 (mode 1)
       [](SMS_STS & s, int id, int mode, int v) { return s.WriteICoef(id, static_cast<u8>(mode), static_cast<u8>(v)); }},
-    {EEPROM_PROTECTION_CURRENT, "protection_current", 0, 65535, kAllModes, "WriteProtectionCurrent",  // addr 28/29, uint16, 6.5 mA/unit (462 ~ 3.0 A)
+    {EEPROM_PROTECTION_CURRENT, "protection_current", 0, 65535, kAnyMode, hls::MAX_CURRENT_UNITS, "WriteProtectionCurrent",  // addr 28/29, uint16, 6.5 mA/unit (462 ~ 3.0 A)
       [](SMS_STS & s, int id, int, int v) { return s.WriteProtectionCurrent(id, static_cast<u16>(v)); }},
-    {EEPROM_OVERLOAD_TORQUE, "overload_torque", 0, 254, kAllModes, "WriteOverloadTorque",  // addr 36, load % threshold
+    {EEPROM_OVERLOAD_TORQUE, "overload_torque", 0, 254, kAnyMode, -1, "WriteOverloadTorque",  // addr 36, load % threshold
       [](SMS_STS & s, int id, int, int v) { return s.WriteOverloadTorque(id, static_cast<u8>(v)); }},
-    {EEPROM_RETURN_DELAY, "return_delay", 0, 254, kAllModes, "WriteReturnDelay",  // addr 7, 2 us/unit
+    {EEPROM_RETURN_DELAY, "return_delay", 0, 254, kAnyMode, -1, "WriteReturnDelay",  // addr 7, 2 us/unit
       [](SMS_STS & s, int id, int, int v) { return s.WriteReturnDelay(id, static_cast<u8>(v)); }},
-    {EEPROM_DEADBAND, "deadband", 0, 255, kServoOnly, "WriteDeadband",  // addr 26/27 (CW_DEAD/CCW_DEAD)
+    {EEPROM_DEADBAND, "deadband", 0, 255, kServoOnly, 16, "WriteDeadband",  // addr 26/27 (CW_DEAD/CCW_DEAD)
       [](SMS_STS & s, int id, int, int v) { return s.WriteDeadband(id, static_cast<u8>(v)); }},
     // Undocumented STS3215 internal tuning registers (community-discovered, see the header).
-    {EEPROM_INTERNAL_MAX_VEL, "internal_max_vel", 0, 254, kAllModes, "WriteVMax",  // addr 84
+    {EEPROM_INTERNAL_MAX_VEL, "internal_max_vel", 0, 254, kAnyMode, -1, "WriteVMax",  // addr 84
       [](SMS_STS & s, int id, int, int v) { return s.WriteVMax(id, static_cast<u8>(v)); }},
-    {EEPROM_INTERNAL_MAX_ACC, "internal_max_acc", 0, 254, kAllModes, "WriteAMax",  // addr 85
+    {EEPROM_INTERNAL_MAX_ACC, "internal_max_acc", 0, 254, kAnyMode, -1, "WriteAMax",  // addr 85
       [](SMS_STS & s, int id, int, int v) { return s.WriteAMax(id, static_cast<u8>(v)); }},
-    {EEPROM_INTERNAL_ACC_COEFF, "internal_acc_coeff", 0, 254, kAllModes, "WriteKAcc",  // addr 86
+    {EEPROM_INTERNAL_ACC_COEFF, "internal_acc_coeff", 0, 254, kAnyMode, -1, "WriteKAcc",  // addr 86
       [](SMS_STS & s, int id, int, int v) { return s.WriteKAcc(id, static_cast<u8>(v)); }},
-    {EEPROM_INTERNAL_CONTROL_PERIOD, "internal_control_period", 1, 254, kAllModes, "WriteDTS",  // addr 81
+    {EEPROM_INTERNAL_CONTROL_PERIOD, "internal_control_period", 1, 254, kAnyMode, -1, "WriteDTS",  // addr 81
       [](SMS_STS & s, int id, int, int v) { return s.WriteDTS(id, static_cast<u8>(v)); }},
   }};
   return specs;
@@ -311,11 +321,63 @@ hardware_interface::CallbackReturn STSHardwareInterface::on_init(
       joints_[i].operating_mode = MODE_VELOCITY;
     }
 
-    // Validate operating mode
-    if (joints_[i].operating_mode < MODE_SERVO || joints_[i].operating_mode > MODE_PWM) {
-      RCLCPP_ERROR(logger_, "Joint '%s': Invalid operating_mode: %d (must be 0, 1, or 2)",
-        joint.name.c_str(), joints_[i].operating_mode);
+    if (joint.parameters.count("motor_series")) {
+      const std::string & series = joint.parameters.at("motor_series");
+      if (series != "sts" && series != "hls") {
+        RCLCPP_ERROR(logger_, "Joint '%s': Invalid motor_series '%s' (must be sts or hls)",
+          joint.name.c_str(), series.c_str());
+        return hardware_interface::CallbackReturn::ERROR;
+      }
+      joints_[i].is_hls = series == "hls";
+    }
+
+    // Validate operating mode (the servo's mode register; mode 3 exists on HLS only)
+    const int highest_mode = joints_[i].is_hls ? hls::MODE_PWM : MODE_PWM;
+    if (joints_[i].operating_mode < MODE_SERVO || joints_[i].operating_mode > highest_mode) {
+      RCLCPP_ERROR(logger_, "Joint '%s': Invalid operating_mode: %d (must be 0 to %d for %s servos)",
+        joint.name.c_str(), joints_[i].operating_mode, highest_mode,
+        joints_[i].is_hls ? "hls" : "sts");
       return hardware_interface::CallbackReturn::ERROR;
+    }
+    if (joints_[i].is_hls) {
+      joints_[i].max_velocity_steps = hls::DEFAULT_MAX_VELOCITY_STEPS;
+      joints_[i].velocity_max = hls::DEFAULT_MAX_VELOCITY_STEPS * conversions::STEPS_TO_RAD;
+    }
+
+    // HLS-only settings
+    for (const char * param : {"current_limit", "torque_limit", "multi_turn"}) {
+      if (!joint.parameters.count(param)) continue;
+      const std::string & text = joint.parameters.at(param);
+      if (!joints_[i].is_hls) {
+        RCLCPP_ERROR(logger_, "Joint '%s': %s needs motor_series hls", joint.name.c_str(), param);
+        return hardware_interface::CallbackReturn::ERROR;
+      }
+      const bool applies =
+        std::string_view(param) == "multi_turn" ? joints_[i].operating_mode == MODE_SERVO :
+        std::string_view(param) == "current_limit" ? joints_[i].operating_mode != hls::MODE_PWM : true;
+      if (!applies) {
+        RCLCPP_WARN(logger_, "Joint '%s': %s is ignored in operating mode %d",
+          joint.name.c_str(), param, joints_[i].operating_mode);
+        continue;
+      }
+      if (std::string_view(param) == "multi_turn") {
+        joints_[i].multi_turn = text == "true";
+        continue;
+      }
+      double value = 0.0;
+      try {
+        value = std::stod(text);
+      } catch (const std::exception &) {
+        value = -1.0;
+      }
+      const bool is_current = std::string_view(param) == "current_limit";
+      const double highest = is_current ? hls::MAX_CURRENT_UNITS * hls::CURRENT_UNIT_A : 1.0;
+      if (!(value >= (is_current ? hls::CURRENT_UNIT_A : 0.001) && value <= highest)) {
+        RCLCPP_ERROR(logger_, "Joint '%s': %s '%s' must be a number in (0, %.3f]",
+          joint.name.c_str(), param, text.c_str(), highest);
+        return hardware_interface::CallbackReturn::ERROR;
+      }
+      (is_current ? joints_[i].current_limit_param : joints_[i].torque_limit) = value;
     }
 
     // Parse and validate optional joint limits
@@ -437,7 +499,8 @@ hardware_interface::CallbackReturn STSHardwareInterface::on_init(
         case MODE_VELOCITY:
           required_cmd_interfaces = {"velocity"};
           break;
-        case MODE_PWM:
+        case MODE_PWM:       // HLS: constant current
+        case hls::MODE_PWM:
           required_cmd_interfaces = {"effort"};
           break;
       }
@@ -487,6 +550,15 @@ hardware_interface::CallbackReturn STSHardwareInterface::on_init(
       }
     }
 
+    for (const auto & cmd_interface : joint.command_interfaces) {
+      if (cmd_interface.name == "current_limit" &&
+        !(joints_[i].is_hls && joints_[i].operating_mode <= MODE_VELOCITY))
+      {
+        RCLCPP_WARN(logger_, "Joint '%s': the current_limit command is ignored (HLS modes 0 and 1 only)",
+          joint.name.c_str());
+      }
+    }
+
     RCLCPP_INFO(logger_, "Joint '%s': motor_id=%d, mode=%d, read-only=%s, limits: pos[%.2f, %.2f] vel[%.2f] eff[%.2f], max_velocity_steps=%d",
       joint.name.c_str(), joints_[i].motor_id, joints_[i].operating_mode,
       joints_[i].readonly ? "true" : "false",
@@ -497,6 +569,10 @@ hardware_interface::CallbackReturn STSHardwareInterface::on_init(
     // PID in PWM mode, deadband outside position mode) are ignored with a warning.
     for (const auto & spec : eeprom_specs()) {
       if (!joint.parameters.count(spec.param)) continue;
+      if (joints_[i].is_hls && spec.hls_max_value < 0) {
+        RCLCPP_ERROR(logger_, "Joint '%s': %s does not exist on HLS servos", joint.name.c_str(), spec.param);
+        return hardware_interface::CallbackReturn::ERROR;
+      }
       if (!(spec.mode_mask & (1u << joints_[i].operating_mode))) {
         RCLCPP_WARN(logger_, "Joint '%s': %s is ignored in operating mode %d",
           joint.name.c_str(), spec.param, joints_[i].operating_mode);
@@ -510,9 +586,10 @@ hardware_interface::CallbackReturn STSHardwareInterface::on_init(
           joint.name.c_str(), spec.param, joint.parameters.at(spec.param).c_str());
         return hardware_interface::CallbackReturn::ERROR;
       }
-      if (val < spec.min_value || val > spec.max_value) {
+      const int max_value = joints_[i].is_hls ? spec.hls_max_value : spec.max_value;
+      if (val < spec.min_value || val > max_value) {
         RCLCPP_ERROR(logger_, "Joint '%s': %s=%d out of range [%d, %d]",
-          joint.name.c_str(), spec.param, val, spec.min_value, spec.max_value);
+          joint.name.c_str(), spec.param, val, spec.min_value, max_value);
         return hardware_interface::CallbackReturn::ERROR;
       }
       joints_[i].eeprom[spec.reg] = val;
@@ -543,9 +620,14 @@ hardware_interface::CallbackReturn STSHardwareInterface::on_init(
         velocity_motor_indices_.push_back(i);
         velocity_sync_ids_.push_back(static_cast<u8>(joints_[i].motor_id));
         break;
-      case MODE_PWM:
-        pwm_motor_indices_.push_back(i);
-        pwm_sync_ids_.push_back(static_cast<u8>(joints_[i].motor_id));
+      case MODE_PWM:       // HLS: constant current
+      case hls::MODE_PWM:
+        if (joints_[i].is_hls) {
+          hls_effort_indices_.push_back(i);
+        } else {
+          pwm_motor_indices_.push_back(i);
+          pwm_sync_ids_.push_back(static_cast<u8>(joints_[i].motor_id));
+        }
         break;
     }
   }
@@ -558,9 +640,16 @@ hardware_interface::CallbackReturn STSHardwareInterface::on_init(
   velocity_sync_accelerations_.resize(velocity_motor_indices_.size());
   velocity_sync_deltas_.resize(velocity_motor_indices_.size());
   pwm_sync_pwm_values_.resize(pwm_motor_indices_.size());
+  split_sts_ids_.reserve(num_joints);
+  split_sts_values_.reserve(num_joints);
+  split_sts_speeds_.reserve(num_joints);
+  split_sts_accelerations_.reserve(num_joints);
+  hls_sync_ids_.reserve(num_joints);
+  hls_sync_data_.reserve(num_joints * hls::GOAL_BLOCK_LEN);
 
-  RCLCPP_INFO(logger_, "Motor groupings: %zu servo, %zu velocity, %zu PWM",
-    servo_motor_indices_.size(), velocity_motor_indices_.size(), pwm_motor_indices_.size());
+  RCLCPP_INFO(logger_, "Motor groupings: %zu servo, %zu velocity, %zu STS PWM, %zu HLS effort",
+    servo_motor_indices_.size(), velocity_motor_indices_.size(), pwm_motor_indices_.size(),
+    hls_effort_indices_.size());
 
   // Validate proportional_vel_max_ against the tightest per-joint max_velocity_steps among
   // servo-mode joints (SyncWritePosEx speed field is shared, so it can't exceed any of them).
@@ -731,7 +820,7 @@ hardware_interface::CallbackReturn STSHardwareInterface::on_configure(
     if (!responded) {
       RCLCPP_ERROR(logger_, "Failed to ping motor %d (joint '%s') after %d attempts - servo error: %s",
         joints_[i].motor_id, joints_[i].name.c_str(), configure_ping_retry_attempts_,
-        conversions::decode_servo_error(static_cast<uint8_t>(servo_error)).c_str());
+        fault_text(i, servo_error).c_str());
       return hardware_interface::CallbackReturn::ERROR;
     }
     RCLCPP_INFO(logger_, "Motor %d (joint '%s') responded to ping",
@@ -748,6 +837,18 @@ hardware_interface::CallbackReturn STSHardwareInterface::on_configure(
       RCLCPP_INFO(logger_, "Motor %d (joint '%s'): %s",
         joints_[i].motor_id, joints_[i].name.c_str(),
         conversions::describe_servo_identity(identity).c_str());
+      // A wrong series is dangerous: the two use different speed units and registers, so an
+      // HLS servo driven as STS runs at full speed for a small velocity command.
+      if ((identity[hls::REG_MODEL_MAJOR] == hls::MODEL_MAJOR) != joints_[i].is_hls) {
+        RCLCPP_ERROR(logger_, "Motor %d (joint '%s') is %s HLS servo but motor_series is %s",
+          joints_[i].motor_id, joints_[i].name.c_str(),
+          joints_[i].is_hls ? "not an" : "an", joints_[i].is_hls ? "hls" : "sts");
+        return hardware_interface::CallbackReturn::ERROR;
+      }
+    } else if (joints_[i].is_hls) {
+      RCLCPP_ERROR(logger_, "Motor %d (joint '%s'): could not read the model number to confirm motor_series hls",
+        joints_[i].motor_id, joints_[i].name.c_str());
+      return hardware_interface::CallbackReturn::ERROR;
     } else {
       RCLCPP_WARN(logger_, "Motor %d (joint '%s'): could not read the model number",
         joints_[i].motor_id, joints_[i].name.c_str());
@@ -766,6 +867,19 @@ hardware_interface::CallbackReturn STSHardwareInterface::on_configure(
         return hardware_interface::CallbackReturn::ERROR;
       }
       written += (written.empty() ? "" : ", ") + std::string(spec.param) + "=" + std::to_string(*value);
+      // HLS copies the PID gains from EEPROM to SRAM only at power-on: write both.
+      if (joint.is_hls) {
+        const int sram =
+          spec.reg == EEPROM_P_COEF ? hls::REG_KP :
+          spec.reg == EEPROM_D_COEF ? hls::REG_KD :
+          (spec.reg == EEPROM_I_COEF && joint.operating_mode == MODE_VELOCITY) ? hls::REG_KI : -1;
+        if (sram >= 0) {
+          if (auto r = check(servo_->writeByte(joint.motor_id, static_cast<u8>(sram), static_cast<u8>(*value)), spec.sdk_call); r.has_value()) {
+            RCLCPP_ERROR(logger_, "Motor %d (joint '%s'): %s", joint.motor_id, joint.name.c_str(), r->c_str());
+            return hardware_interface::CallbackReturn::ERROR;
+          }
+        }
+      }
     }
     if (!written.empty()) {
       RCLCPP_INFO(logger_, "Motor %d (joint '%s'): wrote EEPROM settings: %s",
@@ -773,15 +887,35 @@ hardware_interface::CallbackReturn STSHardwareInterface::on_configure(
     }
   }
 
+  // HLS register 44 is the current limit, and 0 means the servo does not move. Every HLS goal
+  // write carries it, so resolve it now: the URDF value, else the servo's protection current.
+  for (auto & joint : joints_) {
+    if (!joint.is_hls) continue;
+    joint.current_limit_units = joint.current_limit_param > 0.0 ?
+      hls::amps_to_units(joint.current_limit_param) :
+      servo_->readWord(joint.motor_id, hls::REG_PROTECTION_CURRENT);
+    if (joint.current_limit_units <= 0) {
+      RCLCPP_ERROR(logger_, "Motor %d (joint '%s'): no current limit (protection current reads %d). Set current_limit",
+        joint.motor_id, joint.name.c_str(), joint.current_limit_units);
+      return hardware_interface::CallbackReturn::ERROR;
+    }
+    joint.current_limit_units = std::min(joint.current_limit_units, hls::MAX_CURRENT_UNITS);
+    RCLCPP_INFO(logger_, "Motor %d (joint '%s'): HLS current limit %.2f A",
+      joint.motor_id, joint.name.c_str(), joint.current_limit_units * hls::CURRENT_UNIT_A);
+  }
+
   // Write each position-mode joint's URDF limits into the servo's own angle-limit registers, so
   // the servo itself enforces them. Limits left in EEPROM by an earlier calibration (e.g.
   // LeRobot's) otherwise silently stop a joint short of its URDF range. Written only when they
   // differ, to spare the EEPROM; read-only joints are never touched.
   for (const auto & joint : joints_) {
-    if (joint.readonly || joint.operating_mode != MODE_SERVO || !joint.has_position_limits) continue;
-    const auto [lo, hi] = conversions::position_limits_to_raw(
+    if (joint.readonly || joint.operating_mode != MODE_SERVO ||
+      !(joint.has_position_limits || joint.multi_turn)) continue;
+    auto [lo, hi] = conversions::position_limits_to_raw(
       joint.position_min, joint.position_max, joint.position_center);
-    if (lo >= hi) {
+    // Both limits 0 selects multi-turn mode; the URDF limits then apply in software only.
+    if (joint.multi_turn) lo = hi = 0;
+    if (lo >= hi && !joint.multi_turn) {
       RCLCPP_ERROR(logger_, "Motor %d (joint '%s'): position limits [%.3f, %.3f] rad leave no servo range ([%d, %d] steps with center %d)",
         joint.motor_id, joint.name.c_str(), joint.position_min, joint.position_max, lo, hi, joint.position_center);
       return hardware_interface::CallbackReturn::ERROR;
@@ -848,7 +982,13 @@ hardware_interface::CallbackReturn STSHardwareInterface::on_activate(
   // Initialize all motors. Readonly joints get torque disabled and are never commanded.
   for (size_t i = 0; i < joints_.size(); ++i) {
     u8 enable_torque = joints_[i].readonly ? 0 : 1;
-    if (auto r = check(servo_->InitMotor(joints_[i].motor_id, joints_[i].operating_mode, enable_torque), "InitMotor"); r.has_value()) {
+    if (joints_[i].is_hls) {
+      if (auto r = init_hls_motor(i); r.has_value()) {
+        RCLCPP_ERROR(logger_, "Motor %d (joint '%s') in mode %d: %s",
+          joints_[i].motor_id, joints_[i].name.c_str(), joints_[i].operating_mode, r->c_str());
+        return hardware_interface::CallbackReturn::ERROR;
+      }
+    } else if (auto r = check(servo_->InitMotor(joints_[i].motor_id, joints_[i].operating_mode, enable_torque), "InitMotor"); r.has_value()) {
       RCLCPP_ERROR(logger_, "Motor %d (joint '%s') in mode %d: %s",
         joints_[i].motor_id, joints_[i].name.c_str(), joints_[i].operating_mode, r->c_str());
       return hardware_interface::CallbackReturn::ERROR;
@@ -941,6 +1081,10 @@ double STSHardwareInterface::cmd_default(CmdKind kind, size_t i) const
   if (kind == CMD_ACCELERATION && joints_[i].operating_mode == MODE_SERVO) {
     return DEFAULT_ACCELERATION;
   }
+  // NaN = no current_limit command: use the joint's limit (resolved in on_configure()).
+  if (kind == CMD_CURRENT_LIMIT) {
+    return std::numeric_limits<double>::quiet_NaN();
+  }
   // The servo is sent this position on activation until a controller writes its own command.
   if (kind == CMD_POSITION && joints_[i].initial_position.has_value()) {
     return *joints_[i].initial_position;
@@ -1014,7 +1158,8 @@ hardware_interface::return_type STSHardwareInterface::read(
           put_state(ST_VELOCITY, i, cmd_val(CMD_VELOCITY, i));
           put_state(ST_POSITION, i, state_val(ST_POSITION, i) + (state_val(ST_VELOCITY, i) * dt));
           break;
-        case MODE_PWM:
+        case MODE_PWM:       // HLS: constant current
+        case hls::MODE_PWM:
           // Simulate PWM as torque control
           put_state(ST_VELOCITY, i, cmd_val(CMD_EFFORT, i) * 10.0);
           put_state(ST_POSITION, i, state_val(ST_POSITION, i) + (state_val(ST_VELOCITY, i) * dt));
@@ -1138,7 +1283,8 @@ hardware_interface::return_type STSHardwareInterface::read(
       SMS_STS_PRESENT_SPEED_L - SMS_STS_PRESENT_POSITION_L,
       SMS_STS_PRESENT_SPEED_H - SMS_STS_PRESENT_POSITION_L,
       SMS_STS_DIRECTION_BIT_POS);
-    put_state(ST_VELOCITY, i, conversions::raw_velocity_to_rad_s(raw_velocity));
+    put_state(ST_VELOCITY, i, conversions::raw_velocity_to_rad_s(
+        joints_[i].is_hls ? raw_velocity * hls::STEPS_PER_SPEED_UNIT : raw_velocity));
 
     int raw_load = ServoUtils::readSignedWordFromBuffer(
       feedback,
@@ -1204,8 +1350,21 @@ hardware_interface::return_type STSHardwareInterface::write(
   // Check for broadcast emergency stop (stops ALL motors)
   if (emergency_stop_requested_ && !emergency_stop_active_) {
     RCLCPP_WARN(logger_, "Emergency stop activated - stopping ALL motors and disabling torque");
-    if (auto r = check(servo_->WriteSpe(BROADCAST_ID, 0, SMS_STS_MAX_ACCELERATION), "broadcast stop"); r.has_value()) {
-      RCLCPP_WARN(logger_, "Broadcast emergency stop: %s", r->c_str());
+    const bool any_sts = std::any_of(joints_.begin(), joints_.end(),
+      [](const JointConfig & j) {return !j.is_hls;});
+    if (any_sts) {
+      if (auto r = check(servo_->WriteSpe(BROADCAST_ID, 0, SMS_STS_MAX_ACCELERATION), "broadcast stop"); r.has_value()) {
+        RCLCPP_WARN(logger_, "Broadcast emergency stop: %s", r->c_str());
+      }
+    }
+    // An HLS servo keeps its speed (register 46) and current/PWM output (44): clear them, so
+    // it cannot resume when the torque comes back. Position goals are reset on release.
+    for (size_t idx = 0; idx < joints_.size(); ++idx) {
+      if (!joints_[idx].is_hls || joints_[idx].operating_mode == MODE_SERVO) continue;
+      if (auto r = check(stop_motor(idx), "stop_motor"); r.has_value()) {
+        RCLCPP_WARN(logger_, "Motor %d (joint '%s'): clear output during emergency stop: %s",
+          joints_[idx].motor_id, joints_[idx].name.c_str(), r->c_str());
+      }
     }
 
     for (size_t i = 0; i < joints_.size(); ++i) {
@@ -1228,11 +1387,10 @@ hardware_interface::return_type STSHardwareInterface::write(
     bool reenable_failed = false;
     for (size_t idx : servo_motor_indices_) {
       if (joints_[idx].readonly) continue;
-      const int raw_present = conversions::radians_to_raw_position(
-        state_val(ST_POSITION, idx), joints_[idx].position_center);
+      const int raw_present = position_command_to_raw(idx, state_val(ST_POSITION, idx));
       const int slow_speed = conversions::rad_s_to_raw_speed(0.5, joints_[idx].max_velocity_steps);
       const int acceleration = conversions::clamp_acceleration(cmd_val(CMD_ACCELERATION, idx));
-      if (auto r = check_write(servo_->WritePosEx(joints_[idx].motor_id, raw_present, slow_speed, acceleration), idx, "hold position"); r.has_value()) {
+      if (auto r = check_write(write_position(idx, raw_present, slow_speed, acceleration), idx, "hold position"); r.has_value()) {
         RCLCPP_ERROR(logger_, "Motor %d (joint '%s'): set the goal to the present position before the torque comes back: %s",
           joints_[idx].motor_id, joints_[idx].name.c_str(), r->c_str());
         reenable_failed = true;
@@ -1284,7 +1442,7 @@ hardware_interface::return_type STSHardwareInterface::write(
         double target_position = conversions::apply_limit(
           estop_hold_.position_command(idx, cmd_val(CMD_POSITION, idx), state_val(ST_POSITION, idx), kEstopHoldTolerance),
           joints_[idx].position_min, joints_[idx].position_max, joints_[idx].has_position_limits);
-        servo_sync_positions_[j] = conversions::radians_to_raw_position(target_position, joints_[idx].position_center);
+        servo_sync_positions_[j] = static_cast<std::int16_t>(position_command_to_raw(idx, target_position));
         servo_sync_deltas_[j] = std::abs(target_position - state_val(ST_POSITION, idx));
         max_delta_rad = std::max(max_delta_rad, servo_sync_deltas_[j]);
         servo_sync_accelerations_[j] = static_cast<u8>(conversions::clamp_acceleration(cmd_val(CMD_ACCELERATION, idx)));
@@ -1321,9 +1479,28 @@ hardware_interface::return_type STSHardwareInterface::write(
         }
       }
 
-      servo_->SyncWritePosEx(
-        servo_sync_ids_.data(), servo_sync_ids_.size(),
-        servo_sync_positions_.data(), servo_sync_speeds_.data(), servo_sync_accelerations_.data());
+      split_sts_ids_.clear();
+      split_sts_values_.clear();
+      split_sts_speeds_.clear();
+      split_sts_accelerations_.clear();
+      for (size_t j = 0; j < servo_motor_indices_.size(); ++j) {
+        const size_t idx = servo_motor_indices_[j];
+        if (joints_[idx].is_hls) {
+          queue_hls_goal(idx, servo_sync_accelerations_[j], servo_sync_positions_[j],
+            hls::speed_limit_units(servo_sync_speeds_[j], joints_[idx].max_velocity_steps));
+          continue;
+        }
+        split_sts_ids_.push_back(servo_sync_ids_[j]);
+        split_sts_values_.push_back(servo_sync_positions_[j]);
+        split_sts_speeds_.push_back(servo_sync_speeds_[j]);
+        split_sts_accelerations_.push_back(servo_sync_accelerations_[j]);
+      }
+      if (!split_sts_ids_.empty()) {
+        servo_->SyncWritePosEx(
+          split_sts_ids_.data(), split_sts_ids_.size(),
+          split_sts_values_.data(), split_sts_speeds_.data(), split_sts_accelerations_.data());
+      }
+      send_hls_goals();
 
     } else {
       // Individual writes for single servo motor or when SyncWrite disabled
@@ -1333,14 +1510,14 @@ hardware_interface::return_type STSHardwareInterface::write(
           joints_[idx].position_min, joints_[idx].position_max, joints_[idx].has_position_limits);
         double max_speed = conversions::apply_limit(cmd_val(CMD_VELOCITY, idx), 0.0, joints_[idx].velocity_max, joints_[idx].has_velocity_limits);
 
-        int raw_position = conversions::radians_to_raw_position(target_position, joints_[idx].position_center);
+        int raw_position = position_command_to_raw(idx, target_position);
         // rad_s_to_raw_speed: unsigned magnitude conversion for position mode — no sign inversion.
         // velocity command == 0.0 (not declared / not written) → raw 0 = STS protocol max speed.
         int raw_max_speed = conversions::rad_s_to_raw_speed(
           std::max(0.0, max_speed), joints_[idx].max_velocity_steps);
         int acceleration = conversions::clamp_acceleration(cmd_val(CMD_ACCELERATION, idx));
 
-        if (auto r = check_write(servo_->WritePosEx(joints_[idx].motor_id, raw_position, raw_max_speed, acceleration), idx, "position"); r.has_value()) {
+        if (auto r = check_write(write_position(idx, raw_position, raw_max_speed, acceleration), idx, "position"); r.has_value()) {
           return hardware_interface::return_type::ERROR;
         }
       }
@@ -1388,9 +1565,26 @@ hardware_interface::return_type STSHardwareInterface::write(
         }
       }
 
-      servo_->SyncWriteSpe(
-        velocity_sync_ids_.data(), velocity_sync_ids_.size(),
-        velocity_sync_velocities_.data(), velocity_sync_accelerations_.data());
+      split_sts_ids_.clear();
+      split_sts_values_.clear();
+      split_sts_accelerations_.clear();
+      for (size_t j = 0; j < velocity_motor_indices_.size(); ++j) {
+        const size_t idx = velocity_motor_indices_[j];
+        if (joints_[idx].is_hls) {
+          queue_hls_goal(idx, velocity_sync_accelerations_[j], 0,
+            hls::velocity_units(velocity_sync_velocities_[j]));
+          continue;
+        }
+        split_sts_ids_.push_back(velocity_sync_ids_[j]);
+        split_sts_values_.push_back(velocity_sync_velocities_[j]);
+        split_sts_accelerations_.push_back(velocity_sync_accelerations_[j]);
+      }
+      if (!split_sts_ids_.empty()) {
+        servo_->SyncWriteSpe(
+          split_sts_ids_.data(), split_sts_ids_.size(),
+          split_sts_values_.data(), split_sts_accelerations_.data());
+      }
+      send_hls_goals();
 
     } else {
       // Individual writes for single velocity motor or when SyncWrite disabled
@@ -1399,7 +1593,7 @@ hardware_interface::return_type STSHardwareInterface::write(
         int raw_velocity = conversions::rad_s_to_raw_velocity(target_velocity, joints_[idx].max_velocity_steps);
         int acceleration = conversions::clamp_acceleration(cmd_val(CMD_ACCELERATION, idx));
 
-        if (auto r = check_write(servo_->WriteSpe(joints_[idx].motor_id, raw_velocity, acceleration), idx, "velocity"); r.has_value()) {
+        if (auto r = check_write(write_velocity(idx, raw_velocity, acceleration), idx, "velocity"); r.has_value()) {
           return hardware_interface::return_type::ERROR;
         }
       }
@@ -1428,6 +1622,29 @@ hardware_interface::return_type STSHardwareInterface::write(
         }
       }
     }
+  }
+
+  // ===== HLS CONSTANT CURRENT (mode 2) AND PWM (mode 3): both drive register 44 =====
+  for (size_t idx : hls_effort_indices_) {
+    const auto & joint = joints_[idx];
+    const double effort = conversions::normalize_effort(
+      cmd_val(CMD_EFFORT, idx), joint.effort_max, joint.has_effort_limits);
+    const std::uint16_t word = joint.operating_mode == hls::MODE_PWM ?
+      hls::encode_signed(hls::effort_to_raw(effort, hls::PWM_MAX), hls::PWM_DIRECTION_BIT) :
+      hls::encode_signed(hls::effort_to_raw(effort, joint.current_limit_units));
+    if (use_sync_write_ && hls_effort_indices_.size() > 1) {
+      hls_sync_ids_.push_back(static_cast<u8>(joint.motor_id));
+      hls_sync_data_.push_back(static_cast<std::uint8_t>(word & 0xFF));
+      hls_sync_data_.push_back(static_cast<std::uint8_t>(word >> 8));
+    } else if (auto r = check_write(servo_->writeWord(joint.motor_id, hls::REG_GOAL_CURRENT, word), idx, "effort"); r.has_value()) {
+      return hardware_interface::return_type::ERROR;
+    }
+  }
+  if (!hls_sync_ids_.empty()) {
+    servo_->syncWrite(hls_sync_ids_.data(), static_cast<u8>(hls_sync_ids_.size()),
+      hls::REG_GOAL_CURRENT, hls_sync_data_.data(), 2);
+    hls_sync_ids_.clear();
+    hls_sync_data_.clear();
   }
 
   consecutive_write_errors_ = 0;
@@ -1627,7 +1844,10 @@ void STSHardwareInterface::process_pending_one_key_calibration()
       }
     }
 
-    if (auto r = check(servo_->CalibrationOfs(motor_id), "CalibrationOfs"); r.has_value()) {
+    const int calibrated = joints_[idx].is_hls ?
+      static_cast<SdkPort *>(servo_.get())->hls_calibrate(motor_id) :
+      servo_->CalibrationOfs(motor_id);
+    if (auto r = check(calibrated, "CalibrationOfs"); r.has_value()) {
       RCLCPP_ERROR(logger_, "One-key calibration: failed on motor %d (%s)", motor_id, r->c_str());
       all_ok = false;
       continue;
@@ -1732,7 +1952,7 @@ Result STSHardwareInterface::check_write(int result, size_t idx, const char* ope
       "Failed to write %s to motor %d (joint '%s') - error count: %d/%d, servo error: %s",
       operation, joints_[idx].motor_id, joints_[idx].name.c_str(),
       consecutive_write_errors_, MAX_CONSECUTIVE_ERRORS,
-      conversions::decode_servo_error(static_cast<uint8_t>(servo_error)).c_str());
+      fault_text(idx, servo_error).c_str());
 
     if (consecutive_write_errors_ >= MAX_CONSECUTIVE_ERRORS) {
       RCLCPP_ERROR(logger_,
@@ -1754,21 +1974,132 @@ Result STSHardwareInterface::check_write(int result, size_t idx, const char* ope
 /** @brief Stop a motor based on its operating mode */
 int STSHardwareInterface::stop_motor(size_t idx, int acceleration)
 {
+  const int id = joints_[idx].motor_id;
+  // Never command a read-only HLS joint: a goal write turns its torque on.
+  if (joints_[idx].is_hls && joints_[idx].readonly) {
+    return 1;
+  }
   switch (joints_[idx].operating_mode) {
     case MODE_SERVO: {
-      int current_pos = servo_->ReadPos(joints_[idx].motor_id);
+      int current_pos = servo_->ReadPos(id);
       if (current_pos != -1) {
-        return servo_->WritePosEx(joints_[idx].motor_id, current_pos, 0, acceleration);
+        return write_position(idx, current_pos, 0, acceleration);
       }
       return -1;
     }
     case MODE_VELOCITY:
-      return servo_->WriteSpe(joints_[idx].motor_id, 0, acceleration);
-    case MODE_PWM:
-      return servo_->WritePwm(joints_[idx].motor_id, 0);
+      return write_velocity(idx, 0, acceleration);
+    case MODE_PWM:       // HLS: constant current
+    case hls::MODE_PWM:
+      return joints_[idx].is_hls ?
+             servo_->writeWord(id, hls::REG_GOAL_CURRENT, 0) : servo_->WritePwm(id, 0);
     default:
       return -1;
   }
+}
+
+int STSHardwareInterface::hls_current_units(size_t idx) const
+{
+  const double limit = cmd_val(CMD_CURRENT_LIMIT, idx);
+  if (std::isnan(limit)) {
+    return joints_[idx].current_limit_units;
+  }
+  return std::min(hls::amps_to_units(limit), joints_[idx].current_limit_units);
+}
+
+int STSHardwareInterface::position_command_to_raw(size_t idx, double position_rad) const
+{
+  const auto & joint = joints_[idx];
+  if (!joint.multi_turn) {
+    return conversions::radians_to_raw_position(position_rad, joint.position_center);
+  }
+  const double steps = std::round(joint.position_center - position_rad * conversions::RAD_TO_STEPS);
+  return static_cast<int>(std::clamp(steps,
+    -static_cast<double>(hls::MAX_MULTI_TURN_STEPS), static_cast<double>(hls::MAX_MULTI_TURN_STEPS)));
+}
+
+int STSHardwareInterface::write_position(size_t idx, int raw_position, int speed_steps, int acceleration)
+{
+  const auto & joint = joints_[idx];
+  if (!joint.is_hls) {
+    return servo_->WritePosEx(joint.motor_id, raw_position, speed_steps, acceleration);
+  }
+  std::uint8_t block[hls::GOAL_BLOCK_LEN];
+  hls::pack_goal(block, acceleration, raw_position, hls_current_units(idx),
+    hls::speed_limit_units(speed_steps, joint.max_velocity_steps));
+  return servo_->genWrite(joint.motor_id, hls::REG_ACC, block, sizeof(block));
+}
+
+int STSHardwareInterface::write_velocity(size_t idx, int velocity_steps, int acceleration)
+{
+  const auto & joint = joints_[idx];
+  if (!joint.is_hls) {
+    return servo_->WriteSpe(joint.motor_id, velocity_steps, acceleration);
+  }
+  std::uint8_t block[hls::GOAL_BLOCK_LEN];
+  hls::pack_goal(block, acceleration, 0, hls_current_units(idx), hls::velocity_units(velocity_steps));
+  return servo_->genWrite(joint.motor_id, hls::REG_ACC, block, sizeof(block));
+}
+
+void STSHardwareInterface::queue_hls_goal(size_t idx, int acceleration, int position, int speed_units)
+{
+  hls_sync_ids_.push_back(static_cast<u8>(joints_[idx].motor_id));
+  hls_sync_data_.resize(hls_sync_data_.size() + hls::GOAL_BLOCK_LEN);
+  hls::pack_goal(hls_sync_data_.data() + hls_sync_data_.size() - hls::GOAL_BLOCK_LEN,
+    acceleration, position, hls_current_units(idx), speed_units);
+}
+
+void STSHardwareInterface::send_hls_goals()
+{
+  if (hls_sync_ids_.empty()) return;
+  servo_->syncWrite(hls_sync_ids_.data(), static_cast<u8>(hls_sync_ids_.size()),
+    hls::REG_ACC, hls_sync_data_.data(), hls::GOAL_BLOCK_LEN);
+  hls_sync_ids_.clear();
+  hls_sync_data_.clear();
+}
+
+std::optional<std::string> STSHardwareInterface::init_hls_motor(size_t idx)
+{
+  const auto & joint = joints_[idx];
+  const int id = joint.motor_id;
+  const int mode = joint.operating_mode;
+
+  // Torque off first: the registers below then cannot move the shaft.
+  if (auto r = check(servo_->EnableTorque(id, 0), "EnableTorque"); r.has_value()) return r;
+  if (joint.readonly) return std::nullopt;
+
+  if (servo_->readByte(id, hls::REG_MODE) != mode) {  // spare the EEPROM
+    if (auto r = check(servo_->unLockEeprom(id), "unLockEeprom"); r.has_value()) return r;
+    if (auto r = check(servo_->writeByte(id, hls::REG_MODE, mode), "Mode"); r.has_value()) return r;
+    if (auto r = check(servo_->LockEeprom(id), "LockEeprom"); r.has_value()) return r;
+  }
+  if (joint.torque_limit > 0.0) {
+    const auto units = static_cast<u16>(std::lround(joint.torque_limit * 1000));
+    if (auto r = check(servo_->writeWord(id, hls::REG_TORQUE_LIMIT, units), "torque limit"); r.has_value()) return r;
+  }
+
+  if (mode == MODE_PWM || mode == hls::MODE_PWM) {
+    // Register 44 is the output here and keeps its old value: zero it before torque on.
+    // WARNING: in modes 2 and 3 any write to register 44 turns the torque on, even right after
+    // a torque-off. So nothing restores the current limit on shutdown; it stays 0 until the
+    // next goal write or power cycle.
+    if (auto r = check(servo_->writeWord(id, hls::REG_GOAL_CURRENT, 0), "clear output"); r.has_value()) return r;
+  } else if (mode == MODE_VELOCITY) {
+    if (auto r = check(write_velocity(idx, 0, 0), "velocity"); r.has_value()) return r;
+  } else {
+    // Position mode: writing a goal turns the torque on, so make the goal the present position.
+    const int present = servo_->ReadPos(id);
+    if (present == -1) return std::string("ReadPos failed");
+    const int acceleration = static_cast<int>(DEFAULT_ACCELERATION);
+    if (auto r = check(write_position(idx, present, 0, acceleration), "position"); r.has_value()) return r;
+  }
+  return check(servo_->EnableTorque(id, 1), "EnableTorque");
+}
+
+std::string STSHardwareInterface::fault_text(size_t idx, int error_byte) const
+{
+  const auto byte = static_cast<uint8_t>(error_byte);
+  return joints_[idx].is_hls ? hls::decode_servo_error(byte) : conversions::decode_servo_error(byte);
 }
 
 /** @brief Seed servo position commands from the motors' real positions (hold on activate) */
@@ -1851,7 +2182,13 @@ bool STSHardwareInterface::attempt_error_recovery()
     }
 
     u8 enable_torque = joints_[i].readonly ? 0 : 1;
-    if (auto r = check(servo_->InitMotor(joints_[i].motor_id, joints_[i].operating_mode, enable_torque), "InitMotor"); r.has_value()) {
+    if (joints_[i].is_hls) {
+      if (auto r = init_hls_motor(i); r.has_value()) {
+        RCLCPP_ERROR(logger_, "Failed to reinitialize motor %d (joint '%s') after recovery: %s",
+          joints_[i].motor_id, joints_[i].name.c_str(), r->c_str());
+        return false;
+      }
+    } else if (auto r = check(servo_->InitMotor(joints_[i].motor_id, joints_[i].operating_mode, enable_torque), "InitMotor"); r.has_value()) {
       RCLCPP_ERROR(logger_, "Failed to reinitialize motor %d (joint '%s') after recovery: %s",
         joints_[i].motor_id, joints_[i].name.c_str(), r->c_str());
       return false;

@@ -6,14 +6,15 @@
 [![CI](https://github.com/adityakamath/sts_hardware_interface/actions/workflows/ci.yml/badge.svg)](https://github.com/adityakamath/sts_hardware_interface/actions/workflows/ci.yml)
 ![License](https://img.shields.io/github/license/adityakamath/sts_hardware_interface?label=License)
 
-`ros2_control` `SystemInterface` for Feetech STS series servo motors (STS3215 and compatible).
+`ros2_control` `SystemInterface` for Feetech STS series (STS3215 and compatible) and HLS series (HLS3950M and compatible) servo motors.
 
-**Status:** Modes 0 (Position), 1 (Velocity) and 2 (PWM/Effort) are tested on physical hardware; torque-magnitude calibration is still in progress. `/one_key_calibration` is covered by mock-mode unit tests only and is untested on hardware.
+**Status:** Modes 0 (Position), 1 (Velocity) and 2 (PWM/Effort) are tested on physical hardware; torque-magnitude calibration is still in progress. On STS, `/one_key_calibration` is covered by mock-mode unit tests only. [HLS support](#hls-servos) is tested on an HLS3950M, alone and on one bus with an STS3215, under ROS 2 Lyrical.
 
 ## Features
 
 - **Multi-motor:** 1 to 253 motors on one serial bus, with SyncWrite for chains
-- **Three operating modes per motor:** Position, Velocity and PWM/Effort, mixable on the same bus
+- **Three operating modes per motor:** Position, Velocity and PWM/Effort, mixable on the same bus (HLS adds constant-current torque control as a fourth)
+- **STS and HLS together:** set `motor_series` per joint
 - **State feedback:** position, velocity, load, voltage, temperature, current, motion status
 - **Safety:** broadcast emergency stop, hardware limits, automatic error recovery
 - **EEPROM configuration:** optional per-joint PID and protection parameters written at startup
@@ -194,7 +195,8 @@ This node is recommended for all robots using STS motors to ensure safe operatio
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `motor_id` | int | *required* | Motor ID on serial bus (1-253) |
-| `operating_mode` | int | 1 | 0=Position (closed-loop), 1=Velocity (closed-loop), 2=PWM (open-loop) |
+| `motor_series` | string | `sts` | `sts` or `hls`. Checked against the servo's model number at startup |
+| `operating_mode` | int | 1 | 0=Position (closed-loop), 1=Velocity (closed-loop), 2=PWM (open-loop) on STS. HLS: 2=constant current, 3=PWM. See [HLS servos](#hls-servos) |
 | `min_position` | double | 0.0 | Min position limit (radians, Mode 0 only). Also written to the servo as its own limit, see below. |
 | `max_position` | double | 6.283 | Max position limit (2π radians, Mode 0 only). Also written to the servo as its own limit, see below. |
 | `position_center_steps` | int | 4095 | Raw encoder step mapped to 0 rad, 0–4095 (Mode 0 only). Default gives [0, 2π) range; set to 2048 for approximately [−π, +π] range. |
@@ -239,6 +241,54 @@ At startup the interface reads each motor's model number and firmware version af
 **Servo angle limits:** At startup, each Mode 0 joint that sets `min_position`/`max_position` also has them written to the servo as its own limits, replacing any left by another tool (for example a LeRobot calibration), which can stop a joint short of its range without any error. Restart the hardware interface after `/one_key_calibration`. Details are in [design.md](docs/design.md#configuration-parameters).
 
 **Readonly joints:** A joint with **no `<command_interface>` entries** is treated as readonly. It still requires `motor_id` and `operating_mode` (the mode register is written to EEPROM so state feedback is interpreted correctly), but torque is disabled at activation and the joint is excluded from all write loops. All 7 state interfaces are still exported and read every cycle.
+
+## HLS servos
+
+HLS servos use the same protocol and feedback as STS but differ in units, registers and modes. Set `motor_series` to `hls` on each HLS joint. STS and HLS joints can share one bus and any mix of modes. Startup fails if `motor_series` does not match the servo, because an HLS servo driven as STS runs far faster than commanded.
+
+| `operating_mode` | HLS behaviour | Command interfaces |
+|---|---|---|
+| 0 | Position, with a current limit | `position`; optional `velocity`, `acceleration`, `current_limit` |
+| 1 | Velocity, with a current limit | `velocity`, `acceleration`; optional `current_limit` |
+| 2 | Constant current (torque). Effort 1.0 = the joint's `current_limit` | `effort` |
+| 3 | Open-loop PWM. Effort 1.0 = 100 % duty | `effort` |
+
+| Joint parameter (HLS only) | Default | Description |
+|---|---|---|
+| `current_limit` | the servo's protection current | Amperes. Limit in modes 0 and 1, full scale in mode 2. The `current_limit` command can only lower it |
+| `torque_limit` | *(omit)* | 0 to 1, written to the servo's torque-limit register (not persistent) |
+| `multi_turn` | false | Mode 0: absolute position over several turns (±32767 steps). The turn count resets at power-off |
+
+Differences from STS:
+
+- `max_velocity_steps` defaults to 5100 (HLS3950M, 75 rpm at 12 V). Speed resolution is 50 steps/s.
+- One `acceleration` unit is about 100 steps/s². 0 means the maximum.
+- `overload_torque`, `return_delay` and `internal_*` do not exist on HLS and are rejected. `deadband` is 0-16 and `protection_current` 0-2047. PID gains are also written to RAM, so they apply at once.
+- A current limit that is too low limits speed too: an HLS3950M needs about 1 A to run near full speed with no load.
+
+**Warnings:**
+
+- **Mode 2 with effort 0 is a free-running shaft, not a brake.** A moving shaft can keep turning slowly. Use the emergency stop or deactivate to remove the drive.
+- **In position mode, `min_position`/`max_position` are stored in the servo's EEPROM.** A new HLS servo has no limits (multi-turn); after this they stay until another tool changes them.
+- **Wheel joints:** do not set `min_position`/`max_position` on a mode 1 joint, or its position state stops at that value (also true for STS).
+- **Multi-turn joints must be `revolute`** with wide limits. Controllers wrap the angle of a `continuous` joint.
+- **A position-mode joint moves after `/one_key_calibration`** if a controller still commands the old value. This also applies to STS. Deactivate the controller first.
+- **In modes 2 and 3 the current limit register stays at 0 after shutdown**, because writing it would turn the torque on. This driver and the SDK set it with every position or velocity command; a tool that does not must set it, or power-cycle the servo.
+
+### Examples
+
+```bash
+# One HLS servo, one launch file per mode
+ros2 launch sts_hardware_interface single_hls_motor_position.launch.py multi_turn:=true
+ros2 launch sts_hardware_interface single_hls_motor_velocity.launch.py
+ros2 launch sts_hardware_interface single_hls_motor_current.launch.py current_limit:=1.0
+ros2 launch sts_hardware_interface single_hls_motor_pwm.launch.py
+
+# One STS and one HLS servo on one bus. Set the limits to your mechanism's range
+ros2 launch sts_hardware_interface mixed_series.launch.py sts_id:=3 hls_id:=1
+```
+
+`current_limit` is not claimed by the example controllers. To command it, add a `forward_command_controller` with `interface_name: current_limit`.
 
 ## Command Interfaces
 

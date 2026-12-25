@@ -75,6 +75,18 @@ Each motor can be configured independently in one of three modes:
 
 - **Mode 2 (PWM/Effort)**: This is open-loop control with NO velocity or acceleration parameters. It directly controls motor power via PWM duty cycle, bypassing all position and velocity feedback loops.
 
+### HLS series
+
+The driver holds one SDK object for both series: HLS uses the same packets and the same feedback block (registers 56-70). The differences are in [`hls_conversions.hpp`](../include/sts_hardware_interface/hls_conversions.hpp), a header of pure functions with its own unit tests.
+
+- **Writes:** an HLS goal is one 7-byte block at register 41 (acceleration, position, current limit, speed). A mixed group sends one SyncWrite per series.
+- **Speed 0** means stop on HLS and "maximum" on STS, so a position move without a velocity command is sent the joint's maximum.
+- **Register 44** is the current limit (modes 0 and 1) or the output (modes 2 and 3). A write in modes 2 and 3 enables torque, so no code writes it after torque-off.
+- **Signs:** in modes 2 and 3 a positive raw value turns towards lower encoder steps, which is positive in ROS, so effort is not negated (STS PWM is).
+- **Activation:** torque off, mode (EEPROM written only when it changes), output or goal registers, torque on.
+- **Calibration** is instruction `0x0B`, not the STS torque-switch value.
+- **Status byte** bits: voltage, magnetic encoder, temperature, current.
+
 ### One-Key Midpoint Calibration Service
 
 The hardware interface provides a custom one-key midpoint calibration service. `CalibrationOfs` is a protocol-level servo command — it recenters a motor's raw encoder to step 2048 regardless of how `sts_hardware_interface` is using that motor, so the service itself is not tied to operating mode. It is only relevant for Mode 0 (position) joints, since only position control uses the midpoint:
@@ -665,6 +677,12 @@ See [config/mixed_mode.urdf.xacro](../config/mixed_mode.urdf.xacro):
 
 ---
 
+### HLS and Mixed Series
+
+`single_hls_motor_{position,velocity,current,pwm}.launch.py` use the controllers of the matching STS single-motor example (current and PWM use the PWM one). `mixed_series.launch.py` runs one STS and one HLS servo under one trajectory controller. See [HLS servos](../README.md#hls-servos).
+
+---
+
 ## Troubleshooting
 
 | Issue | Possible Causes | Solutions |
@@ -860,6 +878,10 @@ Spins up the `motor_diagnostics` and `single_motor_velocity` launch files togeth
 - `test_diagnostics_ok_status` waits specifically for an `OK`-level message rather than trusting the first one that arrives: `motor_diagnostics_node` is stateless (each `/diagnostics` message reflects only the `/state_interfaces_broadcaster/values` message that produced it), but all test methods share one running node stack, and `unittest` runs them in alphabetical order — so a fault-injecting test (e.g. `test_diagnostics_error_temperature`) can still have messages in flight right as this test starts.
 
 ---
+
+### HLS Tests
+
+`test_hls_conversions.cpp` covers the HLS packing and unit conversions. The `Hls*` cases in `test_hardware_interface.cpp` cover parameter checks in mock mode. `test_single_hls_motor_position.launch.py`, `test_single_hls_motor_velocity.launch.py` and `test_mixed_series.launch.py` start the matching examples in mock mode.
 
 ### Running the Tests
 

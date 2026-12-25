@@ -192,6 +192,12 @@ if(BUILD_TESTING)
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   )
 
+  # C++ unit tests: HLS packing and units (no ROS required)
+  ament_add_gtest(test_hls_conversions test/test_hls_conversions.cpp)
+  target_include_directories(test_hls_conversions PRIVATE
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  )
+
   # C++ unit tests: the exclusive serial-port lock (no ROS required)
   ament_add_gtest(test_port_lock test/test_port_lock.cpp)
   target_include_directories(test_port_lock PRIVATE
@@ -235,6 +241,11 @@ if(BUILD_TESTING)
 
   # Python launch tests: mixed mode example with use_mock:=true
   add_launch_test(test/test_mixed_mode.launch.py)
+
+  # Python launch tests: HLS and mixed STS/HLS examples with use_mock:=true
+  add_launch_test(test/test_single_hls_motor_position.launch.py)
+  add_launch_test(test/test_single_hls_motor_velocity.launch.py)
+  add_launch_test(test/test_mixed_series.launch.py)
 endif()
 
 # Export package information for downstream packages

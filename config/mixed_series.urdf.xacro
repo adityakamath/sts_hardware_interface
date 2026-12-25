@@ -1,0 +1,83 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="mixed_series">
+
+  <!-- One STS and one HLS servo on one bus. Each joint sets its own motor_series.
+       WARNING: position mode stores min/max_position in the servo's EEPROM angle limits. -->
+  <xacro:arg name="serial_port" default="/dev/ttyACM0"/>
+  <xacro:arg name="baud_rate" default="1000000"/>
+  <xacro:arg name="use_mock" default="false"/>
+  <xacro:arg name="sts_id" default="2"/>
+  <xacro:arg name="sts_min" default="-1.5"/>
+  <xacro:arg name="sts_max" default="1.5"/>
+  <xacro:arg name="hls_id" default="1"/>
+  <xacro:arg name="hls_min" default="-1.5"/>
+  <xacro:arg name="hls_max" default="1.5"/>
+  <xacro:arg name="current_limit" default="2.0"/>
+
+  <link name="base_link"/>
+  <link name="sts_link"/>
+  <joint name="sts_joint" type="revolute">
+    <parent link="base_link"/>
+    <child link="sts_link"/>
+    <axis xyz="0 1 0"/>
+    <limit lower="$(arg sts_min)" upper="$(arg sts_max)" effort="3.0" velocity="5.0"/>
+  </joint>
+  <link name="hls_link"/>
+  <joint name="hls_joint" type="revolute">
+    <parent link="base_link"/>
+    <child link="hls_link"/>
+    <axis xyz="0 1 0"/>
+    <limit lower="$(arg hls_min)" upper="$(arg hls_max)" effort="3.0" velocity="5.0"/>
+  </joint>
+
+  <ros2_control name="sts_system" type="system">
+    <hardware>
+      <plugin>sts_hardware_interface/STSHardwareInterface</plugin>
+      <param name="serial_port">$(arg serial_port)</param>
+      <param name="baud_rate">$(arg baud_rate)</param>
+      <param name="enable_mock_mode">$(arg use_mock)</param>
+      <param name="reset_states_on_activate">false</param>
+      <param name="hold_position_on_activate">true</param>
+    </hardware>
+
+    <joint name="sts_joint">
+      <param name="motor_id">$(arg sts_id)</param>
+      <param name="motor_series">sts</param>
+      <param name="operating_mode">0</param>
+      <param name="position_center_steps">2048</param>
+      <param name="min_position">$(arg sts_min)</param>
+      <param name="max_position">$(arg sts_max)</param>
+      <command_interface name="position"/>
+      <command_interface name="velocity"/>
+      <command_interface name="acceleration"/>
+      <state_interface name="position"/>
+      <state_interface name="velocity"/>
+      <state_interface name="effort"/>
+      <state_interface name="voltage"/>
+      <state_interface name="temperature"/>
+      <state_interface name="current"/>
+      <state_interface name="is_moving"/>
+    </joint>
+
+    <joint name="hls_joint">
+      <param name="motor_id">$(arg hls_id)</param>
+      <param name="motor_series">hls</param>
+      <param name="operating_mode">0</param>
+      <param name="position_center_steps">2048</param>
+      <param name="min_position">$(arg hls_min)</param>
+      <param name="max_position">$(arg hls_max)</param>
+      <command_interface name="position"/>
+      <command_interface name="velocity"/>
+      <command_interface name="acceleration"/>
+      <param name="current_limit">$(arg current_limit)</param>
+      <state_interface name="position"/>
+      <state_interface name="velocity"/>
+      <state_interface name="effort"/>
+      <state_interface name="voltage"/>
+      <state_interface name="temperature"/>
+      <state_interface name="current"/>
+      <state_interface name="is_moving"/>
+    </joint>
+  </ros2_control>
+
+</robot>

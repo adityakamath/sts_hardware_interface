@@ -1,0 +1,39 @@
+# One STS and one HLS servo on the same bus, moved by one trajectory controller.
+controller_manager:
+  ros__parameters:
+    update_rate: 100
+    joint_state_broadcaster:
+      type: joint_state_broadcaster/JointStateBroadcaster
+    state_interfaces_broadcaster:
+      type: state_interfaces_broadcaster/StateInterfacesBroadcaster
+    arm_controller:
+      type: joint_trajectory_controller/JointTrajectoryController
+
+joint_state_broadcaster:
+  ros__parameters:
+    joints: [sts_joint, hls_joint]
+    interfaces: [position, velocity, effort]
+
+state_interfaces_broadcaster:
+  ros__parameters:
+    interfaces:
+      - sts_joint/effort
+      - sts_joint/voltage
+      - sts_joint/temperature
+      - sts_joint/current
+      - sts_joint/is_moving
+      - hls_joint/effort
+      - hls_joint/voltage
+      - hls_joint/temperature
+      - hls_joint/current
+      - hls_joint/is_moving
+
+arm_controller:
+  ros__parameters:
+    joints: [sts_joint, hls_joint]
+    command_interfaces: [position]
+    state_interfaces: [position, velocity]
+    allow_partial_joints_goal: true
+    constraints:
+      stopped_velocity_tolerance: 0.01
+      goal_time: 0.0

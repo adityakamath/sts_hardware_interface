@@ -27,6 +27,7 @@
 #include "sts_hardware_interface/srv/one_key_calibration.hpp"
 #include "sts_hardware_interface/crash_torque_off.hpp"
 #include "sts_hardware_interface/estop_hold.hpp"
+#include "sts_hardware_interface/hls_conversions.hpp"
 #include "sts_hardware_interface/port_lock.hpp"
 #include "sts_hardware_interface/sts_conversions.hpp"
 
@@ -45,8 +46,11 @@ using Result = std::optional<std::string>;
  * Designed and tested with STS3215; other STS models work by setting max_velocity_steps per joint.
  * Several motors on one serial bus are driven with SyncWrite/SyncRead.
  *
- * Operating mode per joint (`operating_mode`): 0 = servo (position, optional velocity and
- * acceleration limits), 1 = velocity (default), 2 = PWM (open-loop effort in [-1, 1]).
+ * Servo series per joint (`motor_series`): "sts" (default) or "hls"; both can share one bus.
+ * Operating mode per joint (`operating_mode`, the servo's own mode register): 0 = servo
+ * (position, optional velocity and acceleration limits), 1 = velocity (default), 2 = PWM on
+ * STS but constant current on HLS, 3 = PWM (HLS only). Modes 2 and 3 take an effort command
+ * in [-1, 1]. HLS joints in modes 0 and 1 also accept a "current_limit" command in amperes.
  * Every joint exports position, velocity, effort, voltage, temperature, current and is_moving
  * states. A joint declaring no command interfaces is read-only: torque is disabled, but it is
  * still read every cycle (e.g. a teleoperation leader arm).
@@ -151,7 +155,10 @@ private:
   // ===== PRE-COMPUTED MOTOR GROUPINGS (set once in on_init) =====
   std::vector<size_t> servo_motor_indices_;     // MODE_SERVO joint indices (readonly joints excluded)
   std::vector<size_t> velocity_motor_indices_;  // MODE_VELOCITY joint indices (readonly joints excluded)
-  std::vector<size_t> pwm_motor_indices_;       // MODE_PWM joint indices (readonly joints excluded)
+  std::vector<size_t> pwm_motor_indices_;       // MODE_PWM joint indices, STS (readonly joints excluded)
+  // HLS joints in modes 2 and 3 (both drive register 44). HLS joints in modes 0 and 1 are in
+  // servo_motor_indices_ / velocity_motor_indices_ with the STS joints.
+  std::vector<size_t> hls_effort_indices_;
 
   // ===== PRE-ALLOCATED SYNCWRITE BUFFERS (sized once, values updated each cycle) =====
   std::vector<std::uint8_t> servo_sync_ids_;
@@ -165,6 +172,13 @@ private:
   std::vector<double> velocity_sync_deltas_;  // |target_velocity - current_velocity| per joint (rad/s)
   std::vector<std::uint8_t> pwm_sync_ids_;
   std::vector<std::int16_t> pwm_sync_pwm_values_;
+  // Position and velocity writes of a mixed bus are split by series before sending.
+  std::vector<std::uint8_t> split_sts_ids_;
+  std::vector<std::int16_t> split_sts_values_;
+  std::vector<std::uint16_t> split_sts_speeds_;
+  std::vector<std::uint8_t> split_sts_accelerations_;
+  std::vector<std::uint8_t> hls_sync_ids_;
+  std::vector<std::uint8_t> hls_sync_data_;
 
   // ===== PRE-ALLOCATED SYNCREAD ID LIST (all motors, readonly included - read() polls every
   // motor regardless of write eligibility; buffer itself is allocated once via syncReadBegin
@@ -179,13 +193,13 @@ private:
     STATE_KIND_COUNT
   };
   enum CmdKind : size_t {
-    CMD_POSITION, CMD_VELOCITY, CMD_ACCELERATION, CMD_EFFORT,
+    CMD_POSITION, CMD_VELOCITY, CMD_ACCELERATION, CMD_EFFORT, CMD_CURRENT_LIMIT,
     CMD_KIND_COUNT
   };
   static constexpr std::array<const char *, STATE_KIND_COUNT> kStateNames = {
     "position", "velocity", "effort", "voltage", "temperature", "current", "is_moving"};
   static constexpr std::array<const char *, CMD_KIND_COUNT> kCommandNames = {
-    "position", "velocity", "acceleration", "effort"};
+    "position", "velocity", "acceleration", "effort", "current_limit"};
 
   std::array<std::vector<hardware_interface::StateInterface::SharedPtr>, STATE_KIND_COUNT>
   state_handles_;
@@ -273,6 +287,7 @@ private:
     int min_value;
     int max_value;
     unsigned mode_mask;      ///< Bit m set: the register applies in operating mode m
+    int hls_max_value;       ///< Largest value on HLS; -1 = HLS has no such register
     const char * sdk_call;   ///< SDK function name, for error messages
     int (* write)(SMS_STS & servo, int id, int mode, int value);
   };
@@ -283,6 +298,12 @@ private:
   {
     std::string name;
     int motor_id = 0;                          // 1-253
+    bool is_hls = false;                       // motor_series == "hls"
+    // HLS only
+    double current_limit_param = 0.0;          // A; 0 = use the servo's protection current
+    int current_limit_units = 0;               // Resolved in on_configure()
+    double torque_limit = 0.0;                 // (0, 1]; 0 = leave the servo's value
+    bool multi_turn = false;                   // Mode 0: absolute position over several turns
     int operating_mode = MODE_VELOCITY;
     bool readonly = false;                     // No command interfaces: torque off, excluded from write loops
     double position_min = 0.0;                 // rad
@@ -309,6 +330,28 @@ private:
 
   /** @brief (Re)arm the crash handler on the serial port the SDK has open now. */
   void arm_crash_torque_off();
+
+  /** @brief Set an HLS servo's mode, output registers and torque state */
+  std::optional<std::string> init_hls_motor(size_t idx);
+
+  /** @brief Current limit (protocol units) of an HLS joint in mode 0/1 for this cycle */
+  int hls_current_units(size_t idx) const;
+
+  /** @brief Write one position goal (speed 0 = maximum) in the series' register layout */
+  int write_position(size_t idx, int raw_position, int speed_steps, int acceleration);
+
+  /** @brief Write one wheel speed (steps/s) in the series' register layout */
+  int write_velocity(size_t idx, int velocity_steps, int acceleration);
+
+  /** @brief Append an HLS goal block to the pending SyncWrite */
+  void queue_hls_goal(size_t idx, int acceleration, int position, int speed_units);
+  void send_hls_goals();
+
+  /** @brief Command (rad) to raw encoder steps, including the multi-turn range */
+  int position_command_to_raw(size_t idx, double position_rad) const;
+
+  /** @brief Fault text of a status byte in the series' bit layout */
+  std::string fault_text(size_t idx, int error_byte) const;
 
   /** @brief Stop a motor based on its operating mode */
   int stop_motor(size_t idx, int acceleration = 0);
