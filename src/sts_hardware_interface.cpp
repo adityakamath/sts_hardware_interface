@@ -570,8 +570,9 @@ hardware_interface::CallbackReturn STSHardwareInterface::on_init(
     for (const auto & spec : eeprom_specs()) {
       if (!joint.parameters.count(spec.param)) continue;
       if (joints_[i].is_hls && spec.hls_max_value < 0) {
-        RCLCPP_ERROR(logger_, "Joint '%s': %s does not exist on HLS servos", joint.name.c_str(), spec.param);
-        return hardware_interface::CallbackReturn::ERROR;
+        // Ignored, not fatal: a URDF written for STS still starts after a motor is swapped.
+        RCLCPP_WARN(logger_, "Joint '%s': %s is ignored, HLS servos do not have it", joint.name.c_str(), spec.param);
+        continue;
       }
       if (!(spec.mode_mask & (1u << joints_[i].operating_mode))) {
         RCLCPP_WARN(logger_, "Joint '%s': %s is ignored in operating mode %d",
@@ -1627,8 +1628,23 @@ hardware_interface::return_type STSHardwareInterface::write(
   // ===== HLS CONSTANT CURRENT (mode 2) AND PWM (mode 3): both drive register 44 =====
   for (size_t idx : hls_effort_indices_) {
     const auto & joint = joints_[idx];
-    const double effort = conversions::normalize_effort(
+    double effort = conversions::normalize_effort(
       cmd_val(CMD_EFFORT, idx), joint.effort_max, joint.has_effort_limits);
+    if (joint.operating_mode == hls::MODE_CURRENT) {
+      // A free shaft under constant current accelerates to full speed: stop driving it faster.
+      const double velocity = state_val(ST_VELOCITY, idx);
+      if (joint.has_velocity_limits && std::abs(velocity) > joint.velocity_max && effort * velocity > 0.0) {
+        effort = 0.0;
+      }
+      // 0 in register 44 leaves the drive on and a free shaft keeps turning, so switch the torque
+      // off instead. The next non-zero write switches it on again.
+      if (hls::effort_to_raw(effort, joint.current_limit_units) == 0) {
+        if (auto r = check_write(servo_->EnableTorque(joint.motor_id, 0), idx, "effort"); r.has_value()) {
+          return hardware_interface::return_type::ERROR;
+        }
+        continue;
+      }
+    }
     const std::uint16_t word = joint.operating_mode == hls::MODE_PWM ?
       hls::encode_signed(hls::effort_to_raw(effort, hls::PWM_MAX), hls::PWM_DIRECTION_BIT) :
       hls::encode_signed(hls::effort_to_raw(effort, joint.current_limit_units));
@@ -1859,6 +1875,12 @@ void STSHardwareInterface::process_pending_one_key_calibration()
       all_ok = false;
     } else {
       const int raw_position = servo_->ReadPos(-1);
+      // The controller may still command the old value, which now means another angle: take over
+      // the new position and hold it, as after an emergency stop.
+      if (joints_[idx].operating_mode == MODE_SERVO && raw_position >= 0) {
+        put_state(ST_POSITION, idx, conversions::raw_position_to_radians(raw_position, joints_[idx].position_center));
+        estop_hold_.arm_joint(idx, joints_.size());
+      }
       // CalibrationOfs always recenters to raw step 2048 (the encoder midpoint) —
       // this is a fixed firmware behavior, independent of the joint's configured
       // JointConfig::position_center (which is a separate, user-defined "0 rad" reference).

@@ -10,6 +10,7 @@
 #include <vector>
 
 #ifndef _WIN32
+#include <fcntl.h>
 #include <signal.h>
 #include <termios.h>
 #include <unistd.h>
@@ -157,7 +158,13 @@ private:
     for (size_t i = 0; i < kSlots; ++i) {
       const size_t length = s.len[i].load(std::memory_order_acquire);
       if (length > 0) {
-        const int fd = s.fd[i].load(std::memory_order_relaxed);
+        const int port = s.fd[i].load(std::memory_order_relaxed);
+        // Other threads keep running while a crash handler further down the chain prints its
+        // backtrace, and a goal write turns the torque back on. Send their writes to /dev/null
+        // and keep the port on a private copy.
+        const int fd = ::dup(port);
+        const int null = ::open("/dev/null", O_RDWR);
+        ::dup2(null, port);
         const ssize_t written = ::write(fd, s.bytes[i], length);
         (void)written;
         ::tcdrain(fd);

@@ -21,6 +21,13 @@ public:
   /// Start holding `joint_count` joints (the call at the e-stop release).
   void arm(size_t joint_count) { holding_.assign(joint_count, true); }
 
+  /// Hold one joint only, e.g. after its position frame changed (calibration).
+  void arm_joint(size_t joint, size_t joint_count)
+  {
+    holding_.resize(joint_count, false);
+    holding_[joint] = true;
+  }
+
   void clear() { holding_.clear(); }
 
   bool holding(size_t joint) const { return joint < holding_.size() && holding_[joint]; }

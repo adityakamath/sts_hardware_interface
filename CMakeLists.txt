@@ -196,6 +196,7 @@ if(BUILD_TESTING)
   ament_add_gtest(test_hls_conversions test/test_hls_conversions.cpp)
   target_include_directories(test_hls_conversions PRIVATE
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<BUILD_INTERFACE:${SCSERVO_INCLUDE_DIR}>
   )
 
   # C++ unit tests: the exclusive serial-port lock (no ROS required)

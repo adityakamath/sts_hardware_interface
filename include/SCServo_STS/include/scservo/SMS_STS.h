@@ -262,6 +262,8 @@ class SMS_STS : public SCSerial
 	virtual int LockEeprom(u8 ID);
 
 	/** @brief Write/read EEPROM tuning parameters with the unlock/write/lock sequence handled internally */
+	virtual int WriteAcc(u8 ID, u8 value);  ///< Runtime acceleration register (addr 41)
+	virtual int ReadAcc(int ID);
 	virtual int WritePCoef(u8 ID, u8 mode, u8 value);
 	virtual int ReadPCoef(u8 ID, u8 mode);
 	virtual int WriteDCoef(u8 ID, u8 value);

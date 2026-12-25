@@ -2359,8 +2359,7 @@ TEST(HlsInit, AcceptsAllFourModes)
 TEST(HlsInit, RejectsSettingsThatDoNotFitTheSeries)
 {
   const std::vector<std::pair<std::string, std::string>> bad = {
-    {"motor_series", "scs"}, {"overload_torque", "80"}, {"return_delay", "0"},
-    {"internal_max_vel", "1"}, {"deadband", "17"}, {"protection_current", "3000"},
+    {"motor_series", "scs"}, {"deadband", "17"}, {"protection_current", "3000"},
     {"current_limit", "0"}, {"current_limit", "abc"}, {"torque_limit", "1.5"}};
   for (const auto & [param, value] : bad) {
     sts_hardware_interface::STSHardwareInterface hw;
@@ -2368,6 +2367,18 @@ TEST(HlsInit, RejectsSettingsThatDoNotFitTheSeries)
     info.joints[0].parameters[param] = value;
     EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR) << param << "=" << value;
   }
+}
+
+TEST(HlsInit, IgnoresStsOnlyRegisters)
+{
+  sts_hardware_interface::STSHardwareInterface hw;
+  auto info = make_hls_info(0);
+  for (const char * param : {"overload_torque", "return_delay", "internal_max_vel",
+      "internal_max_acc", "internal_acc_coeff", "internal_control_period"})
+  {
+    info.joints[0].parameters[param] = "1";
+  }
+  EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
 }
 
 TEST(HlsInit, StsRejectsHlsOnlySettings)

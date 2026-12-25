@@ -91,7 +91,7 @@ The servo keeps its torque-enable register until something writes it. The SDK re
 | How the driver ends | Torque |
 |---|---|
 | Ctrl+C (SIGINT), SIGTERM, or a normal stop of the launch | Off. The shutdown callbacks run. |
-| SIGHUP (closed terminal), SIGQUIT, or a crash (SIGSEGV, SIGABRT, SIGBUS, SIGFPE, SIGILL) | Off. A signal handler sends a "torque off" to every configured motor, then the process ends as before. A signal that was ignored before (SIGHUP under `nohup`) stays ignored. **Not verified on a real servo yet.** |
+| SIGHUP (closed terminal), SIGQUIT, or a crash (SIGSEGV, SIGABRT, SIGBUS, SIGFPE, SIGILL) | Off. A signal handler sends a "torque off" to every configured motor, blocks all later writes to the port, then the process ends as before. A signal that was ignored before (SIGHUP under `nohup`) stays ignored. **Not verified on a real servo yet.** |
 | SIGKILL, power loss or a crash of the host, a USB drop, a hung driver | **Stays on.** Nothing can run. The arm stays stiff and holds its last goal. |
 
 If the torque stayed on, the arm keeps holding its pose. To release it, start the driver and call the `emergency_stop` service (see above), or cut the servo power. A new start of the driver turns the torque on again.
@@ -263,17 +263,28 @@ Differences from STS:
 
 - `max_velocity_steps` defaults to 5100 (HLS3950M, 75 rpm at 12 V). Speed resolution is 50 steps/s.
 - One `acceleration` unit is about 100 steps/s². 0 means the maximum.
-- `overload_torque`, `return_delay` and `internal_*` do not exist on HLS and are rejected. `deadband` is 0-16 and `protection_current` 0-2047. PID gains are also written to RAM, so they apply at once.
+- `overload_torque`, `return_delay` and `internal_*` do not exist on HLS; the driver warns and ignores them, so a URDF written for STS still starts after a motor swap. `deadband` is 0-16 and `protection_current` 0-2047. PID gains are also written to RAM, so they apply at once.
 - A current limit that is too low limits speed too: an HLS3950M needs about 1 A to run near full speed with no load.
 
 **Warnings:**
 
-- **Mode 2 with effort 0 is a free-running shaft, not a brake.** A moving shaft can keep turning slowly. Use the emergency stop or deactivate to remove the drive.
+- **Mode 2: effort 0 switches the torque off.** The shaft is free and coasts to a stop; nothing holds it.
+- **Mode 2: set `max_velocity`** to limit a free or lightly loaded shaft. Above it the driver stops driving the shaft faster. Without it the shaft reaches full speed.
 - **In position mode, `min_position`/`max_position` are stored in the servo's EEPROM.** A new HLS servo has no limits (multi-turn); after this they stay until another tool changes them.
 - **Wheel joints:** do not set `min_position`/`max_position` on a mode 1 joint, or its position state stops at that value (also true for STS).
 - **Multi-turn joints must be `revolute`** with wide limits. Controllers wrap the angle of a `continuous` joint.
-- **A position-mode joint moves after `/one_key_calibration`** if a controller still commands the old value. This also applies to STS. Deactivate the controller first.
+- **After `/one_key_calibration`** a position-mode joint holds its new position until the controller command is within about 2 degrees of it (STS and HLS). Send a goal at the reported position first; a goal that does not pass through that position is ignored.
 - **In modes 2 and 3 the current limit register stays at 0 after shutdown**, because writing it would turn the torque on. This driver and the SDK set it with every position or velocity command; a tool that does not must set it, or power-cycle the servo.
+
+### Replace an STS motor with an HLS motor
+
+A URDF without `motor_series` drives STS servos as before. To put an HLS servo on a joint:
+
+1. Give it the old motor's bus ID and set `motor_series` to `hls`. Startup fails without it.
+2. Check `max_velocity_steps`. An STS value (3400) still works and limits the HLS to that speed.
+3. In mode 2, `effort` is constant current on HLS and PWM duty on STS. Use mode 3 for PWM.
+4. Keep `deadband` at 16 or less. The STS-only registers are ignored with a warning.
+5. Check the mechanical zero and the travel before you enable a controller. The new servo has its own position offset; `/one_key_calibration` sets it.
 
 ### Examples
 
@@ -333,7 +344,7 @@ The hardware always exports all 7 state interfaces for every joint (regardless o
 
 - **[ROS 2](https://docs.ros.org/en/kilted/)**: CI-tested on Lyrical, Kilted and Jazzy
 - **[ros2_control](https://control.ros.org/)** and **[ros2_controllers](https://control.ros.org/)**
-- **[SCServo_Linux](https://github.com/adityakamath/SCServo_Linux)** — vendored in `include/SCServo_STS`, trimmed to STS/SMS-series support only. See the [upstream README](https://github.com/adityakamath/SCServo_Linux/blob/main/README.md) and [docs](https://github.com/adityakamath/SCServo_Linux/tree/main/docs) for the full multi-protocol SDK documentation.
+- **[SCServo_Linux](https://github.com/adityakamath/SCServo_Linux)** — vendored in `include/SCServo_STS`, trimmed to STS/SMS and HLS support. See the [upstream README](https://github.com/adityakamath/SCServo_Linux/blob/main/README.md) and [docs](https://github.com/adityakamath/SCServo_Linux/tree/main/docs) for the full multi-protocol SDK documentation.
 
 ## License
 

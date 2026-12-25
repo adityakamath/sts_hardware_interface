@@ -11,6 +11,7 @@
   <!-- Robot description -->
 
   <xacro:arg name="current_limit" default="2.0"/>
+  <xacro:arg name="max_velocity" default="3.14"/>
 
   <!-- Robot description -->
   <link name="base_link"/>
@@ -62,6 +63,9 @@
       <!-- <param name="deadband">1</param> -->              <!-- Position insensitive-area (0-16): addr 26/27, position mode only -->
       <!-- Optional HLS parameter: -->
       <!-- <param name="torque_limit">0.5</param> -->        <!-- 0..1 of stall torque: addr 48 (not persistent) -->
+
+      <!-- Optional: cut the drive above this speed (rad/s); a free shaft otherwise reaches full speed -->
+      <param name="max_velocity">$(arg max_velocity)</param>
 
       <!-- Command Interface (Mode 2: PWM/Effort) -->
       <command_interface name="effort"/>  <!-- Torque: -1.0 to +1.0 of current_limit; clamped to ±max_effort -->

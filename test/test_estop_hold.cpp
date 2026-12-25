@@ -62,3 +62,12 @@ TEST(EstopHold, ClearAndOutOfRangeJointsAreNotHeld)
   EXPECT_FALSE(hold.holding(0));
   EXPECT_DOUBLE_EQ(hold.position_command(0, 0.9, 0.2, kTol), 0.9);
 }
+
+TEST(EstopHold, ArmJointHoldsOnlyThatJoint) {
+  EstopHold hold;
+  hold.arm_joint(1, 2);
+  EXPECT_DOUBLE_EQ(hold.position_command(0, 0.9, 0.2, 0.035), 0.9);
+  EXPECT_DOUBLE_EQ(hold.position_command(1, 0.9, 0.2, 0.035), 0.2);
+  EXPECT_DOUBLE_EQ(hold.position_command(1, 0.21, 0.2, 0.035), 0.21);
+  EXPECT_FALSE(hold.holding(1));
+}

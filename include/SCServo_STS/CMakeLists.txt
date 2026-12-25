@@ -3,9 +3,10 @@ cmake_minimum_required(VERSION 3.14)
 project(SCServo
   VERSION 1.0.0
   LANGUAGES CXX
-  DESCRIPTION "Feetech SMS/STS serial bus servo SDK for Linux")
+  DESCRIPTION "Feetech SMS/STS and HLS serial bus servo SDK for Linux")
 
 set(SCSERVO_HEADERS
+  include/scservo/HLSCL.h
   include/scservo/INST.h
   include/scservo/SCS.h
   include/scservo/SCSerial.h
@@ -17,6 +18,7 @@ set(SCSERVO_HEADERS
 )
 
 set(SCSERVO_SOURCES
+  src/HLSCL.cpp
   src/SMS_STS.cpp
   src/SCSerial.cpp
   src/SCS.cpp

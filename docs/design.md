@@ -101,6 +101,7 @@ Behavior:
 - Empty `motor_ids` calibrates all joints.
 - Calibration executes on the hardware write thread via a queued request path.
 - Torque state is preserved per motor (restore only if it was enabled before calibration).
+- A position-mode joint then holds its new position until the controller command is within about 2 degrees of it (as after an emergency stop release), because an old command now means another angle.
 - Verification is always performed after calibration writes, checking the raw position lands near step 2048 (the fixed `CalibrationOfs` target) — not the joint's configured `position_center_`, which is a separate, user-defined "0 rad" reference.
 
 ```mermaid
@@ -456,7 +457,7 @@ The torque-enable register (address 40) is servo RAM, and the SDK register map h
 
 The handler calls only async-signal-safe functions. It writes the prebuilt frames `FF FF <id> 04 03 28 00 <checksum>` for every configured motor, each twice (a crash in the middle of a normal write leaves half a frame on the bus, which can swallow the first copy), drains the port with a one-second alarm as the timeout, restores the previous action and raises the signal again, so the process ends the way it would have. An action that was `SIG_IGN` is left alone (SIGHUP under `nohup`). The SDK keeps its port handle protected, so the driver reads it through a small derived class.
 
-It is tested with a pipe (`test_crash_torque_off`) and in a real `ros2_control_node` against a pseudo-terminal, not yet on a servo. It does not cover SIGKILL, power loss, a USB drop or a hung driver: nothing can run then.
+It is tested with a pipe (`test_crash_torque_off`) and in a real `ros2_control_node` against a pseudo-terminal, and on an HLS3950M with SIGHUP, SIGSEGV and SIGABRT. Before it writes, the handler replaces the port descriptor with `/dev/null` and writes through a private copy: a handler further down the chain (`backward_ros`) keeps the process alive for seconds, and a goal write from the control loop would turn the torque on again. It does not cover SIGKILL, power loss, a USB drop or a hung driver: nothing can run then.
 
 ### Automatic Error Recovery
 
@@ -918,4 +919,4 @@ colcon test --packages-select sts_hardware_interface \
 - [ros2_control documentation](https://control.ros.org/)
 - [Feetech STS3215 documentation](https://www.feetechrc.com/2020-05-13_56655.html)
 - [Original FTServo_Linux SDK](https://github.com/ftservo/FTServo_Linux)
-- [SCServo_Linux SDK](https://github.com/adityakamath/SCServo_Linux) — `sts_hardware_interface` vendors a trimmed, STS/SMS-only copy in `include/SCServo_STS`; see the upstream [README](https://github.com/adityakamath/SCServo_Linux/blob/main/README.md) and [docs](https://github.com/adityakamath/SCServo_Linux/tree/main/docs) for the full multi-protocol SDK
+- [SCServo_Linux SDK](https://github.com/adityakamath/SCServo_Linux) — `sts_hardware_interface` vendors a trimmed STS/SMS and HLS copy in `include/SCServo_STS`; see the upstream [README](https://github.com/adityakamath/SCServo_Linux/blob/main/README.md) and [docs](https://github.com/adityakamath/SCServo_Linux/tree/main/docs) for the full multi-protocol SDK

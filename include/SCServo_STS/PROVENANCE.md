@@ -1,12 +1,12 @@
 # Provenance — Changes from Upstream
 
-This directory is a trimmed, STS-only vendored copy of
+This directory is a trimmed vendored copy (STS/SMS and HLS) of
 [adityakamath/SCServo_Linux](https://github.com/adityakamath/SCServo_Linux),
 embedded directly in `sts_hardware_interface` (not a git submodule). It
 exists purely to build the `SCServo` static library that
-`sts_hardware_interface` links against for Feetech STS-series servo control. This SDK also supports SMS-series servos, which are protocol-identical to STS-series, so the `SMS_STS` class is used for both families. However SMS-series servos haven't been tested in this project.
+`sts_hardware_interface` links against for Feetech STS- and HLS-series servo control. This SDK also supports SMS-series servos, which are protocol-identical to STS-series, so the `SMS_STS` class is used for both families. However SMS-series servos haven't been tested in this project.
 
-For the full multi-protocol SDK (SMS, SCSCL, HLSCL, SCS0009 support),
+For the full multi-protocol SDK (SCSCL and SCS0009 support as well),
 documentation, and example programs, see the upstream repository:
 
 - Upstream README: https://github.com/adityakamath/SCServo_Linux/blob/main/README.md
@@ -23,18 +23,19 @@ Vendored as plain source files instead of a git submodule, so
 
 Upstream supports four servo protocol families (SMS/STS, SCSCL, HLSCL,
 SCS0009) through a shared `SCS`/`SCSerial` base and separate application-layer
-classes. Only the STS-related code is needed here, so the rest was removed:
+classes. Only the STS and HLS code is needed here, so the rest was removed:
 
-- **Removed headers:** `HLSCL.h`, `SCSCL.h`, `SCS0009.h`
-- **Removed sources:** `HLSCL.cpp`, `SCSCL.cpp`, `SCS0009.cpp`
+- **Removed headers:** `SCSCL.h`, `SCS0009.h`
+- **Removed sources:** `SCSCL.cpp`, `SCS0009.cpp`
 - **Kept:** `SCS`/`SCSerial` (shared base), `SMS_STS` (the STS application-layer
-  class — see note below on naming), and shared utilities (`INST.h`,
+  class — see note below on naming), `HLSCL` (copied unchanged from upstream; the driver
+  takes its HLS register numbers from it and does the I/O through `SMS_STS`), and shared utilities (`INST.h`,
   `ServoErrors.h`, `ServoUtils.h`, `SyncWriteBuffer.h`)
-- `SCServo.h` (the master include) now only pulls in `SMS_STS.h`
+- `SCServo.h` (the master include) pulls in `SMS_STS.h` and `HLSCL.h`
 - `CMakeLists.txt` source/header lists trimmed to match
 - Doc comments in shared headers (`INST.h`, `SCS.h`, `SCSerial.h`,
   `ServoUtils.h`, `SyncWriteBuffer.h`) that referenced the removed
-  `SCSCL`/`HLSCL` classes were rewritten, not just stripped, so the
+  `SCSCL` class were rewritten, not just stripped, so the
   surrounding sentences still read correctly
 
 ### 3. Class kept as `SMS_STS` (not renamed to `STS`)
@@ -87,6 +88,13 @@ are untouched. `SCS.cpp` and `SCSerial.cpp` are byte-for-byte identical to
 upstream. `SCS.h` and `SCSerial.h` only have doc-comment edits (removing
 references to the deleted `SCSCL`/`HLSCL` classes, see §2) — no functional
 change.
+
+## Ahead of upstream
+
+Several files here are newer than upstream, so do not overwrite them with upstream copies:
+`SCSerial` has Windows serial support, `SCS.h` has default member initializers, and
+`SMS_STS` has the EEPROM helpers below. From upstream, `WriteAcc`/`ReadAcc`, `INST_OFS_CAL`
+and `HLSCL` were added (2026-12).
 
 ## STS-only helper additions
 

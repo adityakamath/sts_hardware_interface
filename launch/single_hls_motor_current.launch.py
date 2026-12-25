@@ -83,11 +83,20 @@ def generate_launch_description():
         )
     )
 
+    declared_arguments.append(
+        DeclareLaunchArgument(
+            'max_velocity',
+            default_value='3.14',
+            description='Speed in rad/s above which the drive is cut'
+        )
+    )
+
     # Initialize Arguments
     serial_port = LaunchConfiguration('serial_port')
     motor_id = LaunchConfiguration('motor_id')
     baud_rate = LaunchConfiguration('baud_rate')
     use_mock = LaunchConfiguration('use_mock')
+    max_velocity = LaunchConfiguration('max_velocity')
     current_limit = LaunchConfiguration('current_limit')
     max_effort = LaunchConfiguration('max_effort')
 
@@ -108,6 +117,8 @@ def generate_launch_description():
             'baud_rate:=', baud_rate,
             ' ',
             'use_mock:=', use_mock,
+            ' ',
+            'max_velocity:=', max_velocity,
             ' ',
             'current_limit:=', current_limit,
             ' ',

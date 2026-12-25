@@ -103,6 +103,21 @@ TEST(CrashTorqueOff, ASegmentationFaultWritesTorqueOffAndStillDiesBySigsegv) {
   EXPECT_EQ(out.bytes, expected_bytes({7}));
 }
 
+// A handler that was there before ours keeps the process alive for a while (backward_ros prints a
+// backtrace). Nothing may reach the servos after the torque-off in that time.
+TEST(CrashTorqueOff, WritesAfterTheTorqueOffDoNotReachThePort) {
+  const Outcome out = run_child([](int fd) {
+        signal(SIGHUP, [](int) {});
+        static CrashTorqueOff guard;
+        guard.arm(fd, {7});
+        raise(SIGHUP);
+        const uint8_t goal = 0x55;
+        if (write(fd, &goal, 1) != 1) {_exit(2);}
+    });
+  EXPECT_EQ(out.exit_code, 0);
+  EXPECT_EQ(out.bytes, expected_bytes({7}));
+}
+
 TEST(CrashTorqueOff, ASignalThatWasIgnoredStaysIgnoredAndWritesNothing) {
   const auto out = run_child([](int fd) {
         signal(SIGHUP, SIG_IGN);  // as under nohup

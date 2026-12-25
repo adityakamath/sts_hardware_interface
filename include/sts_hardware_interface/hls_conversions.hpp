@@ -7,7 +7,8 @@
  *
  * HLS servos speak the same serial protocol as STS and report the same feedback block
  * (registers 56..70), so the driver sends both through one SDK object. Only the items
- * below differ. Sources: the FEETECH HLS memory table and measurements on an HLS3950M.
+ * below differ. Register numbers come from the vendored HLSCL class where it defines them;
+ * the rest from the FEETECH HLS memory table and measurements on an HLS3950M.
  */
 
 #include <algorithm>
@@ -18,28 +19,30 @@
 #include <cstdlib>
 #include <string>
 
+#include <scservo/HLSCL.h>
+
 namespace sts_hardware_interface
 {
 namespace hls
 {
 
 // Operating modes (register 33). Modes 0 and 1 are the same as on STS.
-constexpr int MODE_CURRENT = 2;  // constant current (torque)
-constexpr int MODE_PWM = 3;      // open-loop PWM
+constexpr int MODE_CURRENT = HLSCL_MODE_ELECTRIC;  // constant current (torque)
+constexpr int MODE_PWM = HLSCL_MODE_PWM;      // open-loop PWM
 
 // Registers
-constexpr uint8_t REG_MODEL_MAJOR = 3;
+constexpr uint8_t REG_MODEL_MAJOR = HLSCL_MODEL_L;
 constexpr uint8_t REG_PROTECTION_CURRENT = 28;  // EEPROM, copied to 44 at power-on
-constexpr uint8_t REG_MODE = 33;
-constexpr uint8_t REG_TORQUE_ENABLE = 40;
-constexpr uint8_t REG_ACC = 41;            // start of the 7-byte goal block 41..47
-constexpr uint8_t REG_GOAL_CURRENT = 44;   // current limit (modes 0/1), output (2 and 3)
-constexpr uint8_t REG_TORQUE_LIMIT = 48;   // 0..1000 (0.1 %)
+constexpr uint8_t REG_MODE = HLSCL_MODE;
+constexpr uint8_t REG_TORQUE_ENABLE = HLSCL_TORQUE_ENABLE;
+constexpr uint8_t REG_ACC = HLSCL_ACC;            // start of the 7-byte goal block 41..47
+constexpr uint8_t REG_GOAL_CURRENT = HLSCL_GOAL_TORQUE_L;   // current limit (modes 0/1), output (2 and 3)
+constexpr uint8_t REG_TORQUE_LIMIT = HLSCL_TORQUE_LIMIT_L;   // 0..1000 (0.1 %)
 constexpr uint8_t REG_KP = 50;             // SRAM copies of the PID gains
 constexpr uint8_t REG_KD = 51;
 constexpr uint8_t REG_KI = 52;
 
-constexpr uint8_t INST_POSITION_CALIBRATION = 0x0B;  // firmware >= 3.43
+constexpr uint8_t INST_POSITION_CALIBRATION = INST_OFS_CAL;  // firmware >= 3.43
 constexpr uint8_t MODEL_MAJOR = 10;                  // register 3 on HLS servos
 
 constexpr size_t GOAL_BLOCK_LEN = 7;       // ACC, position(2), current(2), speed(2)
@@ -50,8 +53,8 @@ constexpr double CURRENT_UNIT_A = 0.0065;  // 1 current unit = 6.5 mA
 constexpr int MAX_CURRENT_UNITS = 2047;
 constexpr int MAX_MULTI_TURN_STEPS = 32767;
 constexpr int PWM_MAX = 1000;
-constexpr int DIRECTION_BIT = 15;          // position, speed, current
-constexpr int PWM_DIRECTION_BIT = 10;
+constexpr int DIRECTION_BIT = HLSCL_DIRECTION_BIT_POS;          // position, speed, current
+constexpr int PWM_DIRECTION_BIT = HLSCL_DIRECTION_BIT_PWM;
 
 /// Sign-magnitude encoding used by HLS registers.
 inline uint16_t encode_signed(int value, int direction_bit = DIRECTION_BIT)

@@ -804,3 +804,13 @@ int SMS_STS::ReadCurrent(int ID)
 	Err = 0;
 	return readSignedWord(ID, SMS_STS_PRESENT_CURRENT_L, SMS_STS_DIRECTION_BIT_POS);
 }
+
+int SMS_STS::WriteAcc(u8 ID, u8 value)
+{
+	return writeByte(ID, SMS_STS_ACC, value);
+}
+
+int SMS_STS::ReadAcc(int ID)
+{
+	return readByte(ID, SMS_STS_ACC);
+}
