@@ -6,8 +6,8 @@ Controllers of the single_motor_velocity example (velocity_controller).
 WARNING: the shaft turns freely in this mode. Secure the servo and keep the shaft clear.
 
 Example usage:
-    ros2 launch sts_hardware_interface single_hls_motor_velocity.launch.py
-    ros2 launch sts_hardware_interface single_hls_motor_velocity.launch.py use_mock:=true
+    ros2 launch feetech_hardware_interface single_hls_motor_velocity.launch.py
+    ros2 launch feetech_hardware_interface single_hls_motor_velocity.launch.py use_mock:=true
 """
 
 import os
@@ -86,7 +86,7 @@ def generate_launch_description():
             PathJoinSubstitution([FindExecutable(name='xacro')]),
             ' ',
             PathJoinSubstitution(
-                [FindPackageShare('sts_hardware_interface'), 'config',
+                [FindPackageShare('feetech_hardware_interface'), 'config',
                  'single_hls_motor_velocity.urdf.xacro']
             ),
             ' ',
@@ -119,7 +119,7 @@ def generate_launch_description():
     lyrical_or_newer = os.environ.get('ROS_DISTRO') in ('lyrical', 'rolling')
     yaml_suffix = '_lyrical' if lyrical_or_newer else ''
     controller_config = PathJoinSubstitution(
-        [FindPackageShare('sts_hardware_interface'), 'config',
+        [FindPackageShare('feetech_hardware_interface'), 'config',
          f'single_motor_velocity_controllers{yaml_suffix}.yaml']
     )
     spawner_params = ['--param-file', controller_config] if lyrical_or_newer else []

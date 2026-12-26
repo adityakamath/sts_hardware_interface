@@ -4,9 +4,9 @@
 
 #include <limits>
 
-#include "sts_hardware_interface/hls_conversions.hpp"
+#include "feetech_hardware_interface/hls_conversions.hpp"
 
-namespace hls = sts_hardware_interface::hls;
+namespace hls = feetech_hardware_interface::hls;
 
 TEST(HlsConversions, SignMagnitude)
 {

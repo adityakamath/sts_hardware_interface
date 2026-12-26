@@ -39,7 +39,7 @@ def generate_test_description():
     from launch.launch_description_sources import PythonLaunchDescriptionSource
     from ament_index_python.packages import get_package_share_directory
 
-    pkg_share = get_package_share_directory('sts_hardware_interface')
+    pkg_share = get_package_share_directory('feetech_hardware_interface')
     single_hls_motor_velocity_launch = os.path.join(
         pkg_share, 'launch', 'single_hls_motor_velocity.launch.py')
 

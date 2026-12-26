@@ -5,8 +5,8 @@ Launch diagnostics node for STS motors (standalone or with hardware interface).
 This launch file starts the motor_diagnostics_node with the default config.
 
 Example usage:
-    ros2 launch sts_hardware_interface motor_diagnostics.launch.py
-    ros2 launch sts_hardware_interface motor_diagnostics.launch.py \
+    ros2 launch feetech_hardware_interface motor_diagnostics.launch.py
+    ros2 launch feetech_hardware_interface motor_diagnostics.launch.py \
         config_file:=/path/to/custom.yaml
 """
 
@@ -23,7 +23,7 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'config_file',
             default_value=PathJoinSubstitution([
-                FindPackageShare('sts_hardware_interface'),
+                FindPackageShare('feetech_hardware_interface'),
                 'config', 'motor_diagnostics_config.yaml'
             ]),
             description='Path to diagnostics config YAML'
@@ -38,7 +38,7 @@ def generate_launch_description():
     config_file = LaunchConfiguration('config_file')
 
     diagnostics_node = Node(
-        package='sts_hardware_interface',
+        package='feetech_hardware_interface',
         executable='motor_diagnostics_node',
         name='motor_diagnostics_node',
         output='screen',

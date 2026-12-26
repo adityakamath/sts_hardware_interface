@@ -1,8 +1,8 @@
 // Copyright 2026 Aditya Kamath
 // Licensed under the Apache License, Version 2.0
 
-#ifndef STS_HARDWARE_INTERFACE__CRASH_TORQUE_OFF_HPP_
-#define STS_HARDWARE_INTERFACE__CRASH_TORQUE_OFF_HPP_
+#ifndef FEETECH_HARDWARE_INTERFACE__CRASH_TORQUE_OFF_HPP_
+#define FEETECH_HARDWARE_INTERFACE__CRASH_TORQUE_OFF_HPP_
 
 #include <array>
 #include <cstddef>
@@ -19,7 +19,7 @@
 #include <mutex>
 #endif
 
-namespace sts_hardware_interface
+namespace feetech_hardware_interface
 {
 
 /**
@@ -212,6 +212,6 @@ private:
   int slot_ = -1;
 };
 
-}  // namespace sts_hardware_interface
+}  // namespace feetech_hardware_interface
 
-#endif  // STS_HARDWARE_INTERFACE__CRASH_TORQUE_OFF_HPP_
+#endif  // FEETECH_HARDWARE_INTERFACE__CRASH_TORQUE_OFF_HPP_

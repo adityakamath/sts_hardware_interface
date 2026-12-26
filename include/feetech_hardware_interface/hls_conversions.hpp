@@ -1,5 +1,5 @@
-#ifndef STS_HARDWARE_INTERFACE_HLS_CONVERSIONS_HPP_
-#define STS_HARDWARE_INTERFACE_HLS_CONVERSIONS_HPP_
+#ifndef FEETECH_HARDWARE_INTERFACE_HLS_CONVERSIONS_HPP_
+#define FEETECH_HARDWARE_INTERFACE_HLS_CONVERSIONS_HPP_
 
 /**
  * @file hls_conversions.hpp
@@ -21,7 +21,7 @@
 
 #include <scservo/HLSCL.h>
 
-namespace sts_hardware_interface
+namespace feetech_hardware_interface
 {
 namespace hls
 {
@@ -138,6 +138,6 @@ inline std::string decode_servo_error(uint8_t error_byte)
 }
 
 }  // namespace hls
-}  // namespace sts_hardware_interface
+}  // namespace feetech_hardware_interface
 
-#endif  // STS_HARDWARE_INTERFACE_HLS_CONVERSIONS_HPP_
+#endif  // FEETECH_HARDWARE_INTERFACE_HLS_CONVERSIONS_HPP_

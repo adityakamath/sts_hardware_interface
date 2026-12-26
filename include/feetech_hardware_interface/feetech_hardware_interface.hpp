@@ -1,5 +1,5 @@
-#ifndef SMS_STS_HARDWARE_INTERFACE_SMS_STS_HARDWARE_INTERFACE_HPP_
-#define SMS_STS_HARDWARE_INTERFACE_SMS_STS_HARDWARE_INTERFACE_HPP_
+#ifndef FEETECH_HARDWARE_INTERFACE__FEETECH_HARDWARE_INTERFACE_HPP_
+#define FEETECH_HARDWARE_INTERFACE__FEETECH_HARDWARE_INTERFACE_HPP_
 
 #include <array>
 #include <atomic>
@@ -24,24 +24,24 @@
 #include "rclcpp/time.hpp"
 #include "rclcpp_lifecycle/state.hpp"
 #include "std_srvs/srv/set_bool.hpp"
-#include "sts_hardware_interface/srv/one_key_calibration.hpp"
-#include "sts_hardware_interface/crash_torque_off.hpp"
-#include "sts_hardware_interface/estop_hold.hpp"
-#include "sts_hardware_interface/hls_conversions.hpp"
-#include "sts_hardware_interface/port_lock.hpp"
-#include "sts_hardware_interface/sts_conversions.hpp"
+#include "feetech_hardware_interface/srv/one_key_calibration.hpp"
+#include "feetech_hardware_interface/crash_torque_off.hpp"
+#include "feetech_hardware_interface/estop_hold.hpp"
+#include "feetech_hardware_interface/hls_conversions.hpp"
+#include "feetech_hardware_interface/port_lock.hpp"
+#include "feetech_hardware_interface/sts_conversions.hpp"
 
 // Feetech SCServo SDK servo class, defined in <scservo/SMS_STS.h> (included by the .cpp only)
 class SMS_STS;
 
-namespace sts_hardware_interface
+namespace feetech_hardware_interface
 {
 
 /// Return type for SDK operations: nullopt on success, error string on failure.
 using Result = std::optional<std::string>;
 
 /**
- * @brief ros2_control SystemInterface for Feetech STS series servo motors (single motor or chain)
+ * @brief ros2_control SystemInterface for Feetech STS and HLS series servo motors (single motor or chain)
  *
  * Designed and tested with STS3215; other STS models work by setting max_velocity_steps per joint.
  * Several motors on one serial bus are driven with SyncWrite/SyncRead.
@@ -62,11 +62,11 @@ using Result = std::optional<std::string>;
  */
 // NOTE: internal_max_vel/internal_max_acc/internal_acc_coeff/internal_control_period are
 // undocumented registers discovered by community testing (@devemin on X, Sep 2026).
-class STSHardwareInterface : public hardware_interface::SystemInterface {
+class FeetechHardwareInterface : public hardware_interface::SystemInterface {
 public:
-  RCLCPP_SHARED_PTR_DEFINITIONS(STSHardwareInterface)
+  RCLCPP_SHARED_PTR_DEFINITIONS(FeetechHardwareInterface)
 
-  STSHardwareInterface() : logger_(rclcpp::get_logger("STSHardwareInterface")) {}
+  FeetechHardwareInterface() : logger_(rclcpp::get_logger("FeetechHardwareInterface")) {}
 
   /** @brief Parse URDF parameters and validate configuration */
   hardware_interface::CallbackReturn on_init(
@@ -369,8 +369,8 @@ private:
 
   /** @brief Queue one-key calibration requests for safe execution in write() thread */
   void one_key_calibration_callback(
-    const sts_hardware_interface::srv::OneKeyCalibration::Request::SharedPtr req,
-    sts_hardware_interface::srv::OneKeyCalibration::Response::SharedPtr res);
+    const feetech_hardware_interface::srv::OneKeyCalibration::Request::SharedPtr req,
+    feetech_hardware_interface::srv::OneKeyCalibration::Response::SharedPtr res);
 
   /** @brief Execute a queued one-key calibration request inside write() */
   void process_pending_one_key_calibration();
@@ -389,9 +389,9 @@ private:
   std::optional<PendingCalibrationRequest> pending_calibration_request_;
   bool calibration_in_progress_{false};
 
-  rclcpp::Service<sts_hardware_interface::srv::OneKeyCalibration>::SharedPtr one_key_calibration_service_;
+  rclcpp::Service<feetech_hardware_interface::srv::OneKeyCalibration>::SharedPtr one_key_calibration_service_;
 };
 
-}  // namespace sts_hardware_interface
+}  // namespace feetech_hardware_interface
 
-#endif  // SMS_STS_HARDWARE_INTERFACE_SMS_STS_HARDWARE_INTERFACE_HPP_
+#endif  // FEETECH_HARDWARE_INTERFACE__FEETECH_HARDWARE_INTERFACE_HPP_

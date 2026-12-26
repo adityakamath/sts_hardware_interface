@@ -32,7 +32,7 @@
 
   <ros2_control name="sts_system" type="system">
     <hardware>
-      <plugin>sts_hardware_interface/STSHardwareInterface</plugin>
+      <plugin>feetech_hardware_interface/FeetechHardwareInterface</plugin>
       <param name="serial_port">$(arg serial_port)</param>
       <param name="baud_rate">$(arg baud_rate)</param>
       <param name="enable_mock_mode">$(arg use_mock)</param>

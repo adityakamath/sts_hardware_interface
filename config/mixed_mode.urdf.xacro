@@ -73,7 +73,7 @@
   <!-- ros2_control hardware interface with mixed-mode motors -->
   <ros2_control name="sts_system" type="system">
     <hardware>
-      <plugin>sts_hardware_interface/STSHardwareInterface</plugin>
+      <plugin>feetech_hardware_interface/FeetechHardwareInterface</plugin>
 
       <!-- Required Parameters -->
       <param name="serial_port">$(arg serial_port)</param>  <!-- Serial port path (e.g., /dev/ttyACM0) -->

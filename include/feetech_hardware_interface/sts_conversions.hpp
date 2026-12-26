@@ -1,5 +1,5 @@
-#ifndef STS_HARDWARE_INTERFACE_STS_CONVERSIONS_HPP_
-#define STS_HARDWARE_INTERFACE_STS_CONVERSIONS_HPP_
+#ifndef FEETECH_HARDWARE_INTERFACE_STS_CONVERSIONS_HPP_
+#define FEETECH_HARDWARE_INTERFACE_STS_CONVERSIONS_HPP_
 
 /**
  * @file sts_conversions.hpp
@@ -7,7 +7,7 @@
  *
  * All functions are stateless and depend only on their arguments and the
  * compile-time protocol constants below. Extracted here so they can be
- * independently unit-tested without instantiating STSHardwareInterface.
+ * independently unit-tested without instantiating FeetechHardwareInterface.
  */
 
 #include <algorithm>
@@ -17,7 +17,7 @@
 #include <string>
 #include <utility>
 
-namespace sts_hardware_interface
+namespace feetech_hardware_interface
 {
 namespace conversions
 {
@@ -209,6 +209,6 @@ inline std::string decode_servo_error(uint8_t error_byte)
 }
 
 }  // namespace conversions
-}  // namespace sts_hardware_interface
+}  // namespace feetech_hardware_interface
 
-#endif  // STS_HARDWARE_INTERFACE_STS_CONVERSIONS_HPP_
+#endif  // FEETECH_HARDWARE_INTERFACE_STS_CONVERSIONS_HPP_

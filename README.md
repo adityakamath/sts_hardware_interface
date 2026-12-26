@@ -1,14 +1,16 @@
-# STS Hardware Interface
+# Feetech Hardware Interface (STS and HLS series)
 
 ![Project Status](https://img.shields.io/badge/Status-Active-green)
-![ROS 2](https://img.shields.io/badge/ROS%202-Kilted%20%7C%20Jazzy-blue?style=flat&logo=ros&logoSize=auto)
+![ROS 2](https://img.shields.io/badge/ROS%202-Lyrical%20%7C%20Kilted%20%7C%20Jazzy-blue?style=flat&logo=ros&logoSize=auto)
 ![C++](https://img.shields.io/badge/C++-17-blue?style=flat&logo=cplusplus&logoColor=white)
-[![CI](https://github.com/adityakamath/sts_hardware_interface/actions/workflows/ci.yml/badge.svg)](https://github.com/adityakamath/sts_hardware_interface/actions/workflows/ci.yml)
-![License](https://img.shields.io/github/license/adityakamath/sts_hardware_interface?label=License)
+[![CI](https://github.com/adityakamath/feetech_hardware_interface/actions/workflows/ci.yml/badge.svg)](https://github.com/adityakamath/feetech_hardware_interface/actions/workflows/ci.yml)
+![License](https://img.shields.io/github/license/adityakamath/feetech_hardware_interface?label=License)
 
 `ros2_control` `SystemInterface` for Feetech STS series (STS3215 and compatible) and HLS series (HLS3950M and compatible) servo motors.
 
 **Status:** Modes 0 (Position), 1 (Velocity) and 2 (PWM/Effort) are tested on physical hardware; torque-magnitude calibration is still in progress. On STS, `/one_key_calibration` is covered by mock-mode unit tests only. [HLS support](#hls-servos) is tested on an HLS3950M, alone and on one bus with an STS3215, under ROS 2 Lyrical.
+
+This package was called `sts_hardware_interface`. See [Moving from sts_hardware_interface](#moving-from-sts_hardware_interface).
 
 ## Features
 
@@ -27,19 +29,33 @@
 
 ```bash
 cd ~/ros2_ws/src
-git clone --recursive https://github.com/adityakamath/sts_hardware_interface.git
+git clone --recursive https://github.com/adityakamath/feetech_hardware_interface.git
 cd ~/ros2_ws
-colcon build --packages-select sts_hardware_interface
+colcon build --packages-select feetech_hardware_interface
 ```
 
 The [Quick Start guide](docs/quick-start.md) covers the example launch files and hardware setup.
+
+## Moving from sts_hardware_interface
+
+The package is now `feetech_hardware_interface`, because it drives both STS and HLS servos.
+
+| Old | New |
+|---|---|
+| Package `sts_hardware_interface` | `feetech_hardware_interface` |
+| Plugin `sts_hardware_interface/STSHardwareInterface` | `feetech_hardware_interface/FeetechHardwareInterface` |
+| Service type `sts_hardware_interface/srv/OneKeyCalibration` | `feetech_hardware_interface/srv/OneKeyCalibration` |
+| Parameter node `sts_hardware_interface_node` | `feetech_hardware_interface_node` |
+| Headers `sts_hardware_interface/...` | `feetech_hardware_interface/...` |
+
+The old plugin name still loads, so URDFs need no change. Change `package.xml` dependencies, `FindPackageShare` and `$(find ...)` calls, service clients and YAML keys for the parameter node. To stay on the old STS-only package, use the [`sts_only`](https://github.com/adityakamath/feetech_hardware_interface/tree/sts_only) tag.
 
 ## URDF Configuration
 
 ```xml
 <ros2_control name="sts_system" type="system">
   <hardware>
-    <plugin>sts_hardware_interface/STSHardwareInterface</plugin>
+    <plugin>feetech_hardware_interface/FeetechHardwareInterface</plugin>
     <param name="serial_port">/dev/ttyACM0</param>
     <param name="baud_rate">1000000</param>
     <param name="use_sync_write">true</param>
@@ -86,12 +102,12 @@ A controller keeps its old command during an emergency stop, so a trajectory con
 
 ## When the driver stops without a clean shutdown
 
-The servo keeps its torque-enable register until something writes it. The SDK register map has no host-timeout or watchdog register, so a servo does not release the torque when the host stops talking. The driver writes torque off only while it runs its shutdown path. What happens depends on how the process ends:
+A servo does not release its torque when the host stops talking. What happens depends on how the driver process ends ([details](docs/design.md#torque-off-when-the-process-dies)):
 
 | How the driver ends | Torque |
 |---|---|
 | Ctrl+C (SIGINT), SIGTERM, or a normal stop of the launch | Off. The shutdown callbacks run. |
-| SIGHUP (closed terminal), SIGQUIT, or a crash (SIGSEGV, SIGABRT, SIGBUS, SIGFPE, SIGILL) | Off. A signal handler sends a "torque off" to every configured motor, blocks all later writes to the port, then the process ends as before. A signal that was ignored before (SIGHUP under `nohup`) stays ignored. **Not verified on a real servo yet.** |
+| SIGHUP (closed terminal), SIGQUIT, or a crash (SIGSEGV, SIGABRT, SIGBUS, SIGFPE, SIGILL) | Off. A signal that was ignored before (SIGHUP under `nohup`) stays ignored. |
 | SIGKILL, power loss or a crash of the host, a USB drop, a hung driver | **Stays on.** Nothing can run. The arm stays stiff and holds its last goal. |
 
 If the torque stayed on, the arm keeps holding its pose. To release it, start the driver and call the `emergency_stop` service (see above), or cut the servo power. A new start of the driver turns the torque on again.
@@ -100,18 +116,18 @@ A torque-off during a crash lets the arm fall under gravity. This is the same as
 
 ## One-Key Midpoint Calibration
 
-**Untested on hardware.** This service sets a servo's current position as its midpoint (`CalibrationOfs`). It is only relevant for position-mode (Mode 0) joints, since only position control uses the midpoint; the service itself does not reject other modes.
+Tested on hardware with HLS only. This service sets a servo's current position as its midpoint (`CalibrationOfs`). It is only relevant for position-mode (Mode 0) joints, since only position control uses the midpoint; the service itself does not reject other modes.
 
 - Service: `/one_key_calibration`
-- Type: `sts_hardware_interface/srv/OneKeyCalibration`
+- Type: `feetech_hardware_interface/srv/OneKeyCalibration`
 - Request fields: `motor_ids` only
 
 ```bash
 # Calibrate all configured joints
-ros2 service call /one_key_calibration sts_hardware_interface/srv/OneKeyCalibration "{motor_ids: []}"
+ros2 service call /one_key_calibration feetech_hardware_interface/srv/OneKeyCalibration "{motor_ids: []}"
 
 # Calibrate selected joints by motor ID (use Mode 0 joints)
-ros2 service call /one_key_calibration sts_hardware_interface/srv/OneKeyCalibration "{motor_ids: [1, 2]}"
+ros2 service call /one_key_calibration feetech_hardware_interface/srv/OneKeyCalibration "{motor_ids: [1, 2]}"
 ```
 
 Behavior:
@@ -125,26 +141,26 @@ Behavior:
 
 ## Motor Diagnostics Node
 
-This package provides a real-time diagnostics node for STS motors, monitoring temperature, voltage, current, and detecting internal stalls using feedback from the hardware interface.
+This package provides a real-time diagnostics node for STS and HLS motors, monitoring temperature, voltage, current, and detecting internal stalls using feedback from the hardware interface.
 
 **Features:**
 - Publishes standard ROS 2 diagnostics to `diagnostics` (`/diagnostics` without a namespace)
 - Detects over-temperature, over-current, under/over-voltage, and stall conditions
 - Configurable thresholds via YAML
-- Can be run standalone or alongside any STS hardware interface setup
+- Can be run standalone or alongside any setup of this hardware interface
 
 **Usage:**
 
 To launch the diagnostics node with the default config:
 
 ```bash
-ros2 launch sts_hardware_interface motor_diagnostics.launch.py
+ros2 launch feetech_hardware_interface motor_diagnostics.launch.py
 ```
 
 To use a custom config file:
 
 ```bash
-ros2 launch sts_hardware_interface motor_diagnostics.launch.py config_file:=/path/to/your_config.yaml
+ros2 launch feetech_hardware_interface motor_diagnostics.launch.py config_file:=/path/to/your_config.yaml
 ```
 
 **Configuration Example:**
@@ -171,7 +187,7 @@ motor_diagnostics_node:
 - **Published topics:** `diagnostics` (diagnostic_msgs/DiagnosticArray)
 - **Parameters:** See config YAML above
 
-This node is recommended for all robots using STS motors to ensure safe operation and early detection of hardware issues.
+This node is recommended for all robots using STS or HLS motors to ensure safe operation and early detection of hardware issues.
 
 ## Hardware Parameters
 
@@ -226,7 +242,7 @@ All STS motors (STS3215, STS3235, STS3250 and others) speak the same protocol an
 | Stall current (A) | `protection_current` | units = amps / 0.0065. The servo cuts its own torque above it |
 | (a load threshold you choose) | `overload_torque` | 0–254, percent of load; the servo's own overload protection |
 
-The torque is not a parameter: the interface never sets or limits it. The stall and rated torque below only tell the models apart and show what each can hold. Examples at 12 V, from the manufacturer's tables (check your exact part: gear-ratio variants of one model differ):
+On STS the torque is not a parameter: the interface never sets or limits it (for HLS, see `current_limit` and `torque_limit` under [HLS servos](#hls-servos)). The stall and rated torque below only tell the models apart and show what each can hold. Examples at 12 V, from the manufacturer's tables (check your exact part: gear-ratio variants of one model differ):
 
 | Motor | Stall torque | Rated (continuous) torque | No-load speed | Stall current |
 |---|---|---|---|---|
@@ -290,13 +306,13 @@ A URDF without `motor_series` drives STS servos as before. To put an HLS servo o
 
 ```bash
 # One HLS servo, one launch file per mode
-ros2 launch sts_hardware_interface single_hls_motor_position.launch.py multi_turn:=true
-ros2 launch sts_hardware_interface single_hls_motor_velocity.launch.py
-ros2 launch sts_hardware_interface single_hls_motor_current.launch.py current_limit:=1.0
-ros2 launch sts_hardware_interface single_hls_motor_pwm.launch.py
+ros2 launch feetech_hardware_interface single_hls_motor_position.launch.py multi_turn:=true
+ros2 launch feetech_hardware_interface single_hls_motor_velocity.launch.py
+ros2 launch feetech_hardware_interface single_hls_motor_current.launch.py current_limit:=1.0
+ros2 launch feetech_hardware_interface single_hls_motor_pwm.launch.py
 
 # One STS and one HLS servo on one bus. Set the limits to your mechanism's range
-ros2 launch sts_hardware_interface mixed_series.launch.py sts_id:=3 hls_id:=1
+ros2 launch feetech_hardware_interface mixed_series.launch.py sts_id:=3 hls_id:=1
 ```
 
 `current_limit` is not claimed by the example controllers. To command it, add a `forward_command_controller` with `interface_name: current_limit`.
@@ -318,8 +334,13 @@ ros2 launch sts_hardware_interface mixed_series.launch.py sts_id:=3 hls_id:=1
   - `use_sync_write=true` and `proportional_acc_max == 0`: per-joint commanded acceleration is used.
   - `use_sync_write=false`: per-joint commanded acceleration is always used directly, `proportional_acc_max` has no effect.
 
-**Mode 2 (PWM/Effort):**
-- `effort` - PWM duty cycle (unitless, -1.0 to +1.0 representing ±100% duty cycle)
+**Mode 2 (STS: PWM/Effort, HLS: constant current):**
+- `effort` - STS: PWM duty cycle (-1.0 to +1.0 representing ±100% duty cycle). HLS: fraction of the joint's `current_limit`
+
+**Mode 3 (HLS only, PWM):**
+- `effort` - PWM duty cycle (-1.0 to +1.0)
+
+HLS joints in modes 0 and 1 also accept an optional `current_limit` command (amperes).
 
 ## State Interfaces
 

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(sts_hardware_interface VERSION 0.3.0)
+project(feetech_hardware_interface VERSION 0.3.0)
 
 # Suppress FindBoost policy warning
 if(POLICY CMP0167)
@@ -56,9 +56,9 @@ add_subdirectory(include/SCServo_STS)
 set(SCSERVO_INCLUDE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/include/SCServo_STS/include)
 set(SCSERVO_LIBRARY SCServo)
 
-# STS Hardware Interface (ros2_control plugin)
+# Feetech Hardware Interface (STS and HLS) (ros2_control plugin)
 add_library(${PROJECT_NAME}_plugin SHARED
-  src/sts_hardware_interface.cpp
+  src/feetech_hardware_interface.cpp
 )
 set_target_properties(${PROJECT_NAME}_plugin PROPERTIES
   OUTPUT_NAME ${PROJECT_NAME}
@@ -111,7 +111,7 @@ rosidl_get_typesupport_target(cpp_typesupport_target ${PROJECT_NAME} "rosidl_typ
 target_link_libraries(${PROJECT_NAME}_plugin "${cpp_typesupport_target}")
 
 # Export hardware interface as plugin
-pluginlib_export_plugin_description_file(hardware_interface sts_hardware_interface.xml)
+pluginlib_export_plugin_description_file(hardware_interface feetech_hardware_interface.xml)
 
 # Install library
 install(TARGETS ${PROJECT_NAME}_plugin
@@ -127,7 +127,7 @@ install(DIRECTORY include/
 )
 
 # Install plugin description file
-install(FILES sts_hardware_interface.xml
+install(FILES feetech_hardware_interface.xml
   DESTINATION share/${PROJECT_NAME}
 )
 

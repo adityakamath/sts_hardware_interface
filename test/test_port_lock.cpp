@@ -6,9 +6,9 @@
 #include <cstdio>
 #include <string>
 
-#include "sts_hardware_interface/port_lock.hpp"
+#include "feetech_hardware_interface/port_lock.hpp"
 
-using sts_hardware_interface::PortLock;
+using feetech_hardware_interface::PortLock;
 
 #ifndef _WIN32
 TEST(PortLock, SecondOwnerIsRefusedUntilTheFirstReleases) {

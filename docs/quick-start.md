@@ -1,6 +1,6 @@
 # Quick Start Guide
 
-Complete setup and usage instructions for the STS Hardware Interface.
+Complete setup and usage instructions for the Feetech Hardware Interface, with STS and HLS series servo motors.
 
 ---
 
@@ -10,14 +10,14 @@ Complete setup and usage instructions for the STS Hardware Interface.
 
 ```bash
 cd ~/ros2_ws/src
-git clone https://github.com/adityakamath/sts_hardware_interface.git
+git clone https://github.com/adityakamath/feetech_hardware_interface.git
 ```
 
 ### 2. Build the Package
 
 ```bash
 cd ~/ros2_ws
-colcon build --packages-select sts_hardware_interface
+colcon build --packages-select feetech_hardware_interface
 source install/setup.bash
 ```
 
@@ -27,7 +27,7 @@ source install/setup.bash
 
 ### 1. Connect Motors
 
-- Connect Feetech STS servos to USB-to-serial adapter (RS485 or TTL)
+- Connect Feetech STS or HLS servos to USB-to-serial adapter (RS485 or TTL)
 - Use daisy-chain topology to connect multiple motors on a single bus
 - This hardware interface supports **1 to 253 motors** on a single serial bus
 - Default baud rate: 1000000
@@ -80,13 +80,13 @@ The simplest example with one motor in velocity mode.
 
 ```bash
 # With real hardware
-ros2 launch sts_hardware_interface single_motor_velocity.launch.py serial_port:=/dev/ttyACM0
+ros2 launch feetech_hardware_interface single_motor_velocity.launch.py serial_port:=/dev/ttyACM0
 
 # With custom motor ID (default is 1)
-ros2 launch sts_hardware_interface single_motor_velocity.launch.py serial_port:=/dev/ttyACM0 motor_id:=5
+ros2 launch feetech_hardware_interface single_motor_velocity.launch.py serial_port:=/dev/ttyACM0 motor_id:=5
 
 # In mock mode (no hardware required)
-ros2 launch sts_hardware_interface single_motor_velocity.launch.py use_mock:=true
+ros2 launch feetech_hardware_interface single_motor_velocity.launch.py use_mock:=true
 ```
 
 > **Note:** `joint_state_publisher_gui` is **not** used with these launch files. When the
@@ -123,7 +123,7 @@ ros2 topic echo /joint_states
 ros2 topic echo /state_interfaces_broadcaster/values
  
 # (Optional) Monitor motor diagnostics in real time
-ros2 launch sts_hardware_interface motor_diagnostics.launch.py
+ros2 launch feetech_hardware_interface motor_diagnostics.launch.py
 ros2 topic echo /diagnostics
   # Or view in rqt:
   rqt_robot_monitor
@@ -143,16 +143,16 @@ The simplest example with one motor in position (servo) mode, using a joint traj
 
 ```bash
 # With real hardware
-ros2 launch sts_hardware_interface single_motor_position.launch.py serial_port:=/dev/ttyACM0
+ros2 launch feetech_hardware_interface single_motor_position.launch.py serial_port:=/dev/ttyACM0
 
 # With custom motor ID (default is 1)
-ros2 launch sts_hardware_interface single_motor_position.launch.py serial_port:=/dev/ttyACM0 motor_id:=5
+ros2 launch feetech_hardware_interface single_motor_position.launch.py serial_port:=/dev/ttyACM0 motor_id:=5
 
 # In mock mode (no hardware required)
-ros2 launch sts_hardware_interface single_motor_position.launch.py use_mock:=true
+ros2 launch feetech_hardware_interface single_motor_position.launch.py use_mock:=true
 
 # With GUI for manual control (optional)
-ros2 launch sts_hardware_interface single_motor_position.launch.py use_mock:=true gui:=true
+ros2 launch feetech_hardware_interface single_motor_position.launch.py use_mock:=true gui:=true
 ```
 
 **What it does:**
@@ -180,7 +180,7 @@ ros2 topic echo /joint_states
 ros2 topic echo /state_interfaces_broadcaster/values
 
 # (Optional) Monitor motor diagnostics in real time
-ros2 launch sts_hardware_interface motor_diagnostics.launch.py
+ros2 launch feetech_hardware_interface motor_diagnostics.launch.py
 ros2 topic echo /diagnostics
   # Or view in rqt:
   rqt_robot_monitor
@@ -206,13 +206,13 @@ Demonstrates six motors (two per mode) in different operating modes on the same 
 
 ```bash
 # With real hardware (requires 6 motors with IDs 1–6)
-ros2 launch sts_hardware_interface mixed_mode.launch.py serial_port:=/dev/ttyACM0
+ros2 launch feetech_hardware_interface mixed_mode.launch.py serial_port:=/dev/ttyACM0
 
 # In mock mode
-ros2 launch sts_hardware_interface mixed_mode.launch.py use_mock:=true
+ros2 launch feetech_hardware_interface mixed_mode.launch.py use_mock:=true
 
 # With GUI for manual control (optional, requires desktop environment)
-ros2 launch sts_hardware_interface mixed_mode.launch.py use_mock:=true gui:=true
+ros2 launch feetech_hardware_interface mixed_mode.launch.py use_mock:=true gui:=true
 ```
 
 **What it does:**
@@ -245,7 +245,7 @@ ros2 action send_goal /arm_controller/follow_joint_trajectory \
 ros2 topic pub /gripper_controller/commands std_msgs/msg/Float64MultiArray "data: [0.5, 0.5]"
  
 # (Optional) Monitor motor diagnostics in real time
-ros2 launch sts_hardware_interface motor_diagnostics.launch.py
+ros2 launch feetech_hardware_interface motor_diagnostics.launch.py
 ros2 topic echo /diagnostics
   # Or view in rqt:
   rqt_robot_monitor
@@ -267,16 +267,16 @@ Demonstrates open-loop PWM control (Mode 2) with a single motor. Unlike Modes 0 
 
 ```bash
 # With real hardware
-ros2 launch sts_hardware_interface single_motor_pwm.launch.py serial_port:=/dev/ttyACM0
+ros2 launch feetech_hardware_interface single_motor_pwm.launch.py serial_port:=/dev/ttyACM0
 
 # With a custom motor ID
-ros2 launch sts_hardware_interface single_motor_pwm.launch.py serial_port:=/dev/ttyACM0 motor_id:=5
+ros2 launch feetech_hardware_interface single_motor_pwm.launch.py serial_port:=/dev/ttyACM0 motor_id:=5
 
 # Cap maximum duty cycle to 50 % for safety
-ros2 launch sts_hardware_interface single_motor_pwm.launch.py serial_port:=/dev/ttyACM0 max_effort:=0.5
+ros2 launch feetech_hardware_interface single_motor_pwm.launch.py serial_port:=/dev/ttyACM0 max_effort:=0.5
 
 # In mock mode (no hardware required)
-ros2 launch sts_hardware_interface single_motor_pwm.launch.py use_mock:=true
+ros2 launch feetech_hardware_interface single_motor_pwm.launch.py use_mock:=true
 ```
 
 **What it does:**
@@ -397,10 +397,10 @@ ros2 topic echo /emergency_stop/_service_event
 
 ```bash
 # Calibrate all configured joints
-ros2 service call /one_key_calibration sts_hardware_interface/srv/OneKeyCalibration "{motor_ids: []}"
+ros2 service call /one_key_calibration feetech_hardware_interface/srv/OneKeyCalibration "{motor_ids: []}"
 
 # Calibrate selected joints by motor ID
-ros2 service call /one_key_calibration sts_hardware_interface/srv/OneKeyCalibration "{motor_ids: [1, 2]}"
+ros2 service call /one_key_calibration feetech_hardware_interface/srv/OneKeyCalibration "{motor_ids: [1, 2]}"
 ```
 
 Notes:
@@ -418,7 +418,7 @@ The `motor_diagnostics_node` provides real-time health monitoring for all motors
 **How to launch:**
 
 ```bash
-ros2 launch sts_hardware_interface motor_diagnostics.launch.py
+ros2 launch feetech_hardware_interface motor_diagnostics.launch.py
 ```
 
 **View diagnostics:**
@@ -462,13 +462,13 @@ Edit `config/motor_diagnostics_config.yaml` to set warning/error levels for volt
 
 4. **Test in mock mode:**
    ```bash
-   ros2 launch sts_hardware_interface single_motor_velocity.launch.py use_mock:=true
+   ros2 launch feetech_hardware_interface single_motor_velocity.launch.py use_mock:=true
    ```
    If mock mode works, issue is hardware/communication related.
 
 5. **Check diagnostics for hardware faults:**
   ```bash
-  ros2 launch sts_hardware_interface motor_diagnostics.launch.py
+  ros2 launch feetech_hardware_interface motor_diagnostics.launch.py
   ros2 topic echo /diagnostics
   ```
   Look for warnings about voltage, temperature, or current.
@@ -502,7 +502,7 @@ Edit `config/motor_diagnostics_config.yaml` to set warning/error levels for volt
 
 5. **Use diagnostics to identify issues:**
   ```bash
-  ros2 launch sts_hardware_interface motor_diagnostics.launch.py
+  ros2 launch feetech_hardware_interface motor_diagnostics.launch.py
   ros2 topic echo /diagnostics
   ```
   Diagnostics may report communication or hardware errors.
@@ -566,7 +566,7 @@ Edit `config/motor_diagnostics_config.yaml` to set warning/error levels for volt
 
 1. **Verify mock mode is enabled:**
    ```bash
-   ros2 launch sts_hardware_interface single_motor_velocity.launch.py use_mock:=true
+   ros2 launch feetech_hardware_interface single_motor_velocity.launch.py use_mock:=true
    ```
 
 2. **Check for conflicting hardware:**
@@ -587,8 +587,8 @@ Edit `config/motor_diagnostics_config.yaml` to set warning/error levels for volt
 See [HLS servos](../README.md#hls-servos) for the modes, parameters and warnings.
 
 ```bash
-ros2 launch sts_hardware_interface single_hls_motor_position.launch.py use_mock:=true
-ros2 launch sts_hardware_interface single_hls_motor_velocity.launch.py
+ros2 launch feetech_hardware_interface single_hls_motor_position.launch.py use_mock:=true
+ros2 launch feetech_hardware_interface single_hls_motor_velocity.launch.py
 ros2 topic pub -r 10 /velocity_controller/commands std_msgs/msg/Float64MultiArray "data: [2.0]"
 ```
 
@@ -607,10 +607,10 @@ The package includes a full test suite that runs without physical hardware — n
 
 ```bash
 # Build first (required before running tests)
-colcon build --packages-select sts_hardware_interface
+colcon build --packages-select feetech_hardware_interface
 
 # Run all tests
-colcon test --packages-select sts_hardware_interface
+colcon test --packages-select feetech_hardware_interface
 
 # View detailed pass/fail output
 colcon test-result --verbose
@@ -631,11 +631,11 @@ colcon test-result --verbose
 
 ```bash
 # C++ unit tests only (fast, no ROS nodes required)
-colcon test --packages-select sts_hardware_interface \
+colcon test --packages-select feetech_hardware_interface \
   --ctest-args -R "test_conversions|test_hardware_interface"
 
 # Launch integration tests only
-colcon test --packages-select sts_hardware_interface \
+colcon test --packages-select feetech_hardware_interface \
   --ctest-args -R "test_single_motor_velocity|test_single_motor_position|test_mixed_mode|test_motor_diagnostics"
 ```
 
@@ -677,9 +677,9 @@ Summary: X tests, 0 errors, 0 failures, Y skipped
 
 ## Additional Resources
 
-- [sts_hardware_interface README](https://github.com/adityakamath/sts_hardware_interface/blob/main/README.md)
+- [feetech_hardware_interface README](https://github.com/adityakamath/feetech_hardware_interface/blob/main/README.md)
 - [Design documentation](design.md)
 - [ros2_control documentation](https://control.ros.org/)
 - [Feetech STS3215 documentation](https://www.feetechrc.com/2020-05-13_56655.html)
 - [Original FTServo_Linux SDK](https://github.com/ftservo/FTServo_Linux)
-- [SCServo_Linux SDK](https://github.com/adityakamath/SCServo_Linux) — `sts_hardware_interface` vendors a trimmed STS/SMS and HLS copy in `include/SCServo_STS`; see the upstream [README](https://github.com/adityakamath/SCServo_Linux/blob/main/README.md) and [docs](https://github.com/adityakamath/SCServo_Linux/tree/main/docs) for the full multi-protocol SDK
+- [SCServo_Linux SDK](https://github.com/adityakamath/SCServo_Linux) — `feetech_hardware_interface` vendors a trimmed STS/SMS and HLS copy in `include/SCServo_STS`; see the upstream [README](https://github.com/adityakamath/SCServo_Linux/blob/main/README.md) and [docs](https://github.com/adityakamath/SCServo_Linux/tree/main/docs) for the full multi-protocol SDK

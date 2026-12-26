@@ -1,0 +1,21 @@
+<?xml version="1.0"?>
+<library path="feetech_hardware_interface">
+  <class
+    name="feetech_hardware_interface/FeetechHardwareInterface"
+    type="feetech_hardware_interface::FeetechHardwareInterface"
+    base_class_type="hardware_interface::SystemInterface">
+    <description>
+      ros2_control hardware interface for Feetech STS and HLS series servo motors.
+      Supports multiple operating modes (position, velocity, PWM, and constant current on HLS), multi-motor coordination
+      with SyncWrite, emergency stop, hardware limits, automatic error recovery, and mock mode
+      for simulation. Compatible with ROS 2 Humble and later.
+    </description>
+  </class>
+  <!-- Old plugin name, so that URDFs written for sts_hardware_interface still load. -->
+  <class
+    name="sts_hardware_interface/STSHardwareInterface"
+    type="feetech_hardware_interface::FeetechHardwareInterface"
+    base_class_type="hardware_interface::SystemInterface">
+    <description>Deprecated alias of feetech_hardware_interface/FeetechHardwareInterface.</description>
+  </class>
+</library>

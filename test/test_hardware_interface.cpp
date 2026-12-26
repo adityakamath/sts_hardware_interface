@@ -21,12 +21,13 @@
 #include <algorithm>
 
 #include "lifecycle_msgs/msg/state.hpp"
+#include "pluginlib/class_loader.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "rclcpp_lifecycle/state.hpp"
 #include "hardware_interface/hardware_info.hpp"
 #include "hardware_interface/types/hardware_interface_return_values.hpp"
 #include "std_srvs/srv/set_bool.hpp"
-#include "sts_hardware_interface/sts_hardware_interface.hpp"
+#include "feetech_hardware_interface/feetech_hardware_interface.hpp"
 
 using hardware_interface::CallbackReturn;
 using hardware_interface::return_type;
@@ -35,7 +36,7 @@ using hardware_interface::return_type;
 
 /// Framework entry point: init() calls on_init() and prepares the URDF-declared interface handles.
 static CallbackReturn init_hw(
-  sts_hardware_interface::STSHardwareInterface & hw, const hardware_interface::HardwareInfo & info)
+  feetech_hardware_interface::FeetechHardwareInterface & hw, const hardware_interface::HardwareInfo & info)
 {
   hardware_interface::HardwareComponentParams params;
   params.hardware_info = info;
@@ -267,7 +268,7 @@ hardware_interface::HardwareInfo make_mixed_readonly_info()
 TEST(HardwareInterfaceInitTest, JointIdentityAndModeValidation) {
   // NoJointsReturnsError
   {
-    sts_hardware_interface::STSHardwareInterface hw;
+    feetech_hardware_interface::FeetechHardwareInterface hw;
     hardware_interface::HardwareInfo info{};
     info.hardware_parameters["serial_port"] = "/dev/ttyACM0";
     info.hardware_parameters["enable_mock_mode"] = "true";
@@ -277,7 +278,7 @@ TEST(HardwareInterfaceInitTest, JointIdentityAndModeValidation) {
   // InvalidMotorIdBoundariesReturnError
   {
     for (const char * id : {"0", "254"}) {
-      sts_hardware_interface::STSHardwareInterface hw;
+      feetech_hardware_interface::FeetechHardwareInterface hw;
       EXPECT_EQ(
         init_hw(hw, make_valid_single_motor_info("/dev/ttyACM0", id)),
         CallbackReturn::ERROR) << "Motor ID " << id << " should be invalid";
@@ -286,14 +287,14 @@ TEST(HardwareInterfaceInitTest, JointIdentityAndModeValidation) {
   // ValidMotorIdBoundaries
   {
     for (const auto & id : {"1", "127", "253"}) {
-      sts_hardware_interface::STSHardwareInterface hw;
+      feetech_hardware_interface::FeetechHardwareInterface hw;
       auto info = make_valid_single_motor_info("/dev/ttyACM0", id);
       EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS) << "Motor ID " << id << " should be valid";
     }
   }
   // DuplicateMotorIdsReturnError
   {
-    sts_hardware_interface::STSHardwareInterface hw;
+    feetech_hardware_interface::FeetechHardwareInterface hw;
     hardware_interface::HardwareInfo info{};
     info.hardware_parameters["serial_port"] = "/dev/ttyACM0";
     info.hardware_parameters["enable_mock_mode"] = "true";
@@ -313,35 +314,35 @@ TEST(HardwareInterfaceInitTest, JointIdentityAndModeValidation) {
   }
   // MissingMotorIdReturnsError
   {
-    sts_hardware_interface::STSHardwareInterface hw;
+    feetech_hardware_interface::FeetechHardwareInterface hw;
     auto info = make_valid_single_motor_info();
     info.joints[0].parameters.erase("motor_id");
     EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR);
   }
   // InvalidOperatingModeReturnsError
   {
-    sts_hardware_interface::STSHardwareInterface hw;
+    feetech_hardware_interface::FeetechHardwareInterface hw;
     auto info = make_valid_single_motor_info("/dev/ttyACM0", "1", "99");
     EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR);
   }
   // ValidOperatingModes
   {
     {
-      sts_hardware_interface::STSHardwareInterface hw;
+      feetech_hardware_interface::FeetechHardwareInterface hw;
       EXPECT_EQ(init_hw(hw, make_valid_single_motor_info()), CallbackReturn::SUCCESS);
     }
     {
-      sts_hardware_interface::STSHardwareInterface hw;
+      feetech_hardware_interface::FeetechHardwareInterface hw;
       EXPECT_EQ(init_hw(hw, make_valid_position_motor_info()), CallbackReturn::SUCCESS);
     }
     {
-      sts_hardware_interface::STSHardwareInterface hw;
+      feetech_hardware_interface::FeetechHardwareInterface hw;
       EXPECT_EQ(init_hw(hw, make_valid_effort_motor_info()), CallbackReturn::SUCCESS);
     }
   }
   // DefaultOperatingModeUsesVelocityMode
   {
-    sts_hardware_interface::STSHardwareInterface hw;
+    feetech_hardware_interface::FeetechHardwareInterface hw;
     hardware_interface::HardwareInfo info{};
     info.hardware_parameters["serial_port"] = "/dev/ttyACM0";
     info.hardware_parameters["enable_mock_mode"] = "true";
@@ -361,7 +362,7 @@ TEST(HardwareInterfaceInitTest, JointIdentityAndModeValidation) {
   }
   // InvalidJointParameterStringReturnsError
   {
-    sts_hardware_interface::STSHardwareInterface hw;
+    feetech_hardware_interface::FeetechHardwareInterface hw;
     auto info = make_valid_single_motor_info();
     info.joints[0].parameters["min_position"] = "not_a_number";
     EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR);
@@ -374,7 +375,7 @@ TEST(HardwareInterfaceInitTest, JointIdentityAndModeValidation) {
 TEST(HardwareInterfaceInitTest, SerialPortAndBaudRateValidation) {
   // MissingSerialPortReturnsError
   {
-    sts_hardware_interface::STSHardwareInterface hw;
+    feetech_hardware_interface::FeetechHardwareInterface hw;
     auto info = make_valid_single_motor_info();
     info.hardware_parameters.erase("serial_port");
     EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR);
@@ -382,7 +383,7 @@ TEST(HardwareInterfaceInitTest, SerialPortAndBaudRateValidation) {
   // ValidBaudRates
   {
     for (const auto & baud : {"9600", "19200", "38400", "57600", "115200", "500000", "1000000"}) {
-      sts_hardware_interface::STSHardwareInterface hw;
+      feetech_hardware_interface::FeetechHardwareInterface hw;
       auto info = make_valid_single_motor_info();
       info.hardware_parameters["baud_rate"] = baud;
       EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS) << "Baud rate " << baud << " should be valid";
@@ -390,14 +391,14 @@ TEST(HardwareInterfaceInitTest, SerialPortAndBaudRateValidation) {
   }
   // InvalidBaudRateReturnsError
   {
-    sts_hardware_interface::STSHardwareInterface hw;
+    feetech_hardware_interface::FeetechHardwareInterface hw;
     auto info = make_valid_single_motor_info();
     info.hardware_parameters["baud_rate"] = "999999";
     EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR);
   }
   // InvalidHardwareParameterStringReturnsError
   {
-    sts_hardware_interface::STSHardwareInterface hw;
+    feetech_hardware_interface::FeetechHardwareInterface hw;
     auto info = make_valid_single_motor_info();
     info.hardware_parameters["baud_rate"] = "not_a_number";
     EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR);
@@ -418,21 +419,21 @@ TEST(HardwareInterfaceInitTest, SerialPortAndBaudRateValidation) {
 TEST(HardwareInterfaceInitTest, LimitAndTimeoutValidation) {
   // InvalidCommunicationTimeoutReturnsError
   {
-    sts_hardware_interface::STSHardwareInterface hw;
+    feetech_hardware_interface::FeetechHardwareInterface hw;
     auto info = make_valid_single_motor_info();
     info.hardware_parameters["communication_timeout_ms"] = "0";  // must be 1–1000
     EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR);
   }
   // InvalidMaxVelocityStepsReturnsError
   {
-    sts_hardware_interface::STSHardwareInterface hw;
+    feetech_hardware_interface::FeetechHardwareInterface hw;
     auto info = make_valid_single_motor_info();
     info.joints[0].parameters["max_velocity_steps"] = "0";  // must be > 0
     EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR);
   }
   // MinPositionGreaterThanMaxPositionReturnsError
   {
-    sts_hardware_interface::STSHardwareInterface hw;
+    feetech_hardware_interface::FeetechHardwareInterface hw;
     auto info = make_valid_single_motor_info();
     info.joints[0].parameters["min_position"] = "5.0";
     info.joints[0].parameters["max_position"] = "1.0";  // min > max
@@ -440,35 +441,35 @@ TEST(HardwareInterfaceInitTest, LimitAndTimeoutValidation) {
   }
   // InvalidMaxVelocityReturnsError
   {
-    sts_hardware_interface::STSHardwareInterface hw;
+    feetech_hardware_interface::FeetechHardwareInterface hw;
     auto info = make_valid_single_motor_info();
     info.joints[0].parameters["max_velocity"] = "0.0";  // must be > 0
     EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR);
   }
   // InvalidMaxEffortReturnsError
   {
-    sts_hardware_interface::STSHardwareInterface hw;
+    feetech_hardware_interface::FeetechHardwareInterface hw;
     auto info = make_valid_effort_motor_info();
     info.joints[0].parameters["max_effort"] = "1.5";  // must be in (0, 1]
     EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR);
   }
   // ZeroMaxEffortReturnsError
   {
-    sts_hardware_interface::STSHardwareInterface hw;
+    feetech_hardware_interface::FeetechHardwareInterface hw;
     auto info = make_valid_effort_motor_info();
     info.joints[0].parameters["max_effort"] = "0.0";  // must be > 0
     EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR);
   }
   // ValidMaxVelocitySetsLimitSucceeds
   {
-    sts_hardware_interface::STSHardwareInterface hw;
+    feetech_hardware_interface::FeetechHardwareInterface hw;
     auto info = make_valid_single_motor_info();
     info.joints[0].parameters["max_velocity"] = "5.0";
     EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
   }
   // ValidMaxEffortSetsLimitSucceeds
   {
-    sts_hardware_interface::STSHardwareInterface hw;
+    feetech_hardware_interface::FeetechHardwareInterface hw;
     auto info = make_valid_effort_motor_info();
     info.joints[0].parameters["max_effort"] = "0.5";
     EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
@@ -481,51 +482,51 @@ TEST(HardwareInterfaceInitTest, LimitAndTimeoutValidation) {
 TEST(HardwareInterfaceInitTest, PositionCenterStepsValidation) {
   // PositionCenterStepsValidValues
   {
-    sts_hardware_interface::STSHardwareInterface hw1;
+    feetech_hardware_interface::FeetechHardwareInterface hw1;
     auto info1 = make_valid_position_motor_info();
     info1.joints[0].parameters["position_center_steps"] = "2048";
     EXPECT_EQ(init_hw(hw1, info1), CallbackReturn::SUCCESS);
 
     // boundary: 0 succeeds
-    sts_hardware_interface::STSHardwareInterface hw2;
+    feetech_hardware_interface::FeetechHardwareInterface hw2;
     auto info2 = make_valid_position_motor_info();
     info2.joints[0].parameters["position_center_steps"] = "0";
     EXPECT_EQ(init_hw(hw2, info2), CallbackReturn::SUCCESS);
 
     // boundary: 4095 succeeds
-    sts_hardware_interface::STSHardwareInterface hw3;
+    feetech_hardware_interface::FeetechHardwareInterface hw3;
     auto info3 = make_valid_position_motor_info();
     info3.joints[0].parameters["position_center_steps"] = "4095";
     EXPECT_EQ(init_hw(hw3, info3), CallbackReturn::SUCCESS);
   }
   // PositionCenterStepsInvalidValues
   {
-    sts_hardware_interface::STSHardwareInterface hw1;
+    feetech_hardware_interface::FeetechHardwareInterface hw1;
     auto info1 = make_valid_position_motor_info();
     info1.joints[0].parameters["position_center_steps"] = "5000";
     EXPECT_EQ(init_hw(hw1, info1), CallbackReturn::ERROR);
 
     // negative value
-    sts_hardware_interface::STSHardwareInterface hw2;
+    feetech_hardware_interface::FeetechHardwareInterface hw2;
     auto info2 = make_valid_position_motor_info();
     info2.joints[0].parameters["position_center_steps"] = "-1";
     EXPECT_EQ(init_hw(hw2, info2), CallbackReturn::ERROR);
 
     // non-numeric string
-    sts_hardware_interface::STSHardwareInterface hw3;
+    feetech_hardware_interface::FeetechHardwareInterface hw3;
     auto info3 = make_valid_position_motor_info();
     info3.joints[0].parameters["position_center_steps"] = "abc";
     EXPECT_EQ(init_hw(hw3, info3), CallbackReturn::ERROR);
   }
   // PositionCenterStepsIgnoredInNonServoModes
   {
-    sts_hardware_interface::STSHardwareInterface hw1;
+    feetech_hardware_interface::FeetechHardwareInterface hw1;
     auto info1 = make_valid_single_motor_info("/dev/ttyACM0", "1", "1");
     info1.joints[0].parameters["position_center_steps"] = "2048";
     EXPECT_EQ(init_hw(hw1, info1), CallbackReturn::SUCCESS);
 
     // PWM mode (2): succeeds with warning
-    sts_hardware_interface::STSHardwareInterface hw2;
+    feetech_hardware_interface::FeetechHardwareInterface hw2;
     auto info2 = make_valid_effort_motor_info();
     info2.joints[0].parameters["position_center_steps"] = "2048";
     EXPECT_EQ(init_hw(hw2, info2), CallbackReturn::SUCCESS);
@@ -538,12 +539,12 @@ TEST(HardwareInterfaceInitTest, PositionCenterStepsValidation) {
 TEST(HardwareInterfaceInitTest, InitialPositionValidation) {
   // InitialPositionValidValues
   {
-    sts_hardware_interface::STSHardwareInterface hw1;
+    feetech_hardware_interface::FeetechHardwareInterface hw1;
     auto info1 = make_valid_position_motor_info();
     info1.joints[0].parameters["initial_position"] = "0.5";
     EXPECT_EQ(init_hw(hw1, info1), CallbackReturn::SUCCESS);
 
-    sts_hardware_interface::STSHardwareInterface hw2;
+    feetech_hardware_interface::FeetechHardwareInterface hw2;
     auto info2 = make_valid_position_motor_info();
     info2.joints[0].parameters["min_position"] = "-1.0";
     info2.joints[0].parameters["max_position"] = "1.0";
@@ -553,7 +554,7 @@ TEST(HardwareInterfaceInitTest, InitialPositionValidation) {
   // InitialPositionInvalidValues
   {
     for (const char * bad : {"abc", "nan", "inf"}) {
-      sts_hardware_interface::STSHardwareInterface hw;
+      feetech_hardware_interface::FeetechHardwareInterface hw;
       auto info = make_valid_position_motor_info();
       info.joints[0].parameters["initial_position"] = bad;
       EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR) << "initial_position=" << bad;
@@ -561,7 +562,7 @@ TEST(HardwareInterfaceInitTest, InitialPositionValidation) {
 
     // outside min_position/max_position, on either side
     for (const char * outside : {"1.5", "-1.5"}) {
-      sts_hardware_interface::STSHardwareInterface hw;
+      feetech_hardware_interface::FeetechHardwareInterface hw;
       auto info = make_valid_position_motor_info();
       info.joints[0].parameters["min_position"] = "-1.0";
       info.joints[0].parameters["max_position"] = "1.0";
@@ -571,7 +572,7 @@ TEST(HardwareInterfaceInitTest, InitialPositionValidation) {
   }
   // InitialPositionUncheckedWithoutLimits
   {
-    sts_hardware_interface::STSHardwareInterface hw;
+    feetech_hardware_interface::FeetechHardwareInterface hw;
     auto info = make_valid_position_motor_info();
     info.joints[0].parameters.erase("min_position");
     info.joints[0].parameters.erase("max_position");
@@ -580,14 +581,14 @@ TEST(HardwareInterfaceInitTest, InitialPositionValidation) {
   }
   // InitialPositionCheckedAgainstDefaultOfTheOtherLimit
   {
-    sts_hardware_interface::STSHardwareInterface hw1;
+    feetech_hardware_interface::FeetechHardwareInterface hw1;
     auto info1 = make_valid_position_motor_info();
     info1.joints[0].parameters.erase("min_position");
     info1.joints[0].parameters["max_position"] = "1.0";
     info1.joints[0].parameters["initial_position"] = "-0.5";  // below the default min of 0.0
     EXPECT_EQ(init_hw(hw1, info1), CallbackReturn::ERROR);
 
-    sts_hardware_interface::STSHardwareInterface hw2;
+    feetech_hardware_interface::FeetechHardwareInterface hw2;
     auto info2 = make_valid_position_motor_info();
     info2.joints[0].parameters.erase("min_position");
     info2.joints[0].parameters["max_position"] = "1.0";
@@ -596,12 +597,12 @@ TEST(HardwareInterfaceInitTest, InitialPositionValidation) {
   }
   // InitialPositionIgnoredInNonServoModes
   {
-    sts_hardware_interface::STSHardwareInterface hw1;
+    feetech_hardware_interface::FeetechHardwareInterface hw1;
     auto info1 = make_valid_single_motor_info("/dev/ttyACM0", "1", "1");
     info1.joints[0].parameters["initial_position"] = "0.5";
     EXPECT_EQ(init_hw(hw1, info1), CallbackReturn::SUCCESS);
 
-    sts_hardware_interface::STSHardwareInterface hw2;
+    feetech_hardware_interface::FeetechHardwareInterface hw2;
     auto info2 = make_valid_effort_motor_info();
     info2.joints[0].parameters["initial_position"] = "abc";
     EXPECT_EQ(init_hw(hw2, info2), CallbackReturn::SUCCESS);
@@ -611,8 +612,16 @@ TEST(HardwareInterfaceInitTest, InitialPositionValidation) {
 // ---- on_export_state_interfaces ----
 
 /** @brief Each joint always exports exactly 7 state interfaces with the correct names */
+// URDFs written for sts_hardware_interface must keep loading.
+TEST(HardwareInterfacePluginTest, OldAndNewPluginNamesLoad) {
+  pluginlib::ClassLoader<hardware_interface::SystemInterface> loader(
+    "hardware_interface", "hardware_interface::SystemInterface");
+  EXPECT_NE(loader.createSharedInstance("feetech_hardware_interface/FeetechHardwareInterface"), nullptr);
+  EXPECT_NE(loader.createSharedInstance("sts_hardware_interface/STSHardwareInterface"), nullptr);
+}
+
 TEST(HardwareInterfaceExportTest, StateInterfaces) {
-  sts_hardware_interface::STSHardwareInterface hw;
+  feetech_hardware_interface::FeetechHardwareInterface hw;
   auto info = make_valid_single_motor_info();
   ASSERT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
 
@@ -637,7 +646,7 @@ static double get_cmd_value(
 TEST(HardwareInterfaceExportTest, CommandInterfaces) {
   // CommandInterfacesVelocityMode
   {
-    sts_hardware_interface::STSHardwareInterface hw;
+    feetech_hardware_interface::FeetechHardwareInterface hw;
     auto info = make_valid_single_motor_info();
     ASSERT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
 
@@ -654,7 +663,7 @@ TEST(HardwareInterfaceExportTest, CommandInterfaces) {
   // CommandInterfacesPositionMode
   {
     // Mode 0 with position-only URDF (make_valid_position_motor_info) → 1 command interface
-    sts_hardware_interface::STSHardwareInterface hw;
+    feetech_hardware_interface::FeetechHardwareInterface hw;
     auto info = make_valid_position_motor_info();
     ASSERT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
 
@@ -663,7 +672,7 @@ TEST(HardwareInterfaceExportTest, CommandInterfaces) {
   }
   // CommandInterfacesEffortMode
   {
-    sts_hardware_interface::STSHardwareInterface hw;
+    feetech_hardware_interface::FeetechHardwareInterface hw;
     auto info = make_valid_effort_motor_info();
     ASSERT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
 
@@ -673,7 +682,7 @@ TEST(HardwareInterfaceExportTest, CommandInterfaces) {
   // CommandInterfacesServoModeWithVelocityAndAcc
   {
     // Mode 0 with position + velocity + acceleration in URDF → exports 3 command interfaces
-    sts_hardware_interface::STSHardwareInterface hw;
+    feetech_hardware_interface::FeetechHardwareInterface hw;
     auto info = make_servo_info_with_vel_acc();
     ASSERT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
 
@@ -690,7 +699,7 @@ TEST(HardwareInterfaceExportTest, CommandInterfaces) {
   }
   // CommandInterfacesVelocityModeWithoutAcceleration
   {
-    sts_hardware_interface::STSHardwareInterface hw;
+    feetech_hardware_interface::FeetechHardwareInterface hw;
     auto info = make_velocity_info_no_acc();
     ASSERT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
 
@@ -707,7 +716,7 @@ TEST(HardwareInterfaceExportTest, CommandInterfaces) {
   // ServoAccelerationDefaultsToNonZero
   {
     // Position-mode joints must not start at ACC=0: the servo then ignores the commanded Speed.
-    sts_hardware_interface::STSHardwareInterface hw;
+    feetech_hardware_interface::FeetechHardwareInterface hw;
     auto info = make_servo_info_with_vel_acc();
     ASSERT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
     auto cmd_ifaces = hw.on_export_command_interfaces();
@@ -719,7 +728,7 @@ TEST(HardwareInterfaceExportTest, CommandInterfaces) {
   // VelocityAccelerationDefaultsToZero
   {
     // Wheel joints keep ACC=0; their proportional-ACC scaling relies on it during steady cruise.
-    sts_hardware_interface::STSHardwareInterface hw;
+    feetech_hardware_interface::FeetechHardwareInterface hw;
     auto info = make_valid_single_motor_info();
     ASSERT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
     auto cmd_ifaces = hw.on_export_command_interfaces();
@@ -750,12 +759,12 @@ static double get_cmd_value(
 class HardwareInterfaceLifecycleTest : public ::testing::Test {
 protected:
   void SetUp() override {
-    hw_ = std::make_unique<sts_hardware_interface::STSHardwareInterface>();
+    hw_ = std::make_unique<feetech_hardware_interface::FeetechHardwareInterface>();
     info_ = make_valid_single_motor_info();
     ASSERT_EQ(init_hw(*hw_, info_), CallbackReturn::SUCCESS);
   }
 
-  std::unique_ptr<sts_hardware_interface::STSHardwareInterface> hw_;
+  std::unique_ptr<feetech_hardware_interface::FeetechHardwareInterface> hw_;
   hardware_interface::HardwareInfo info_{};
 };
 
@@ -776,7 +785,7 @@ TEST_F(HardwareInterfaceLifecycleTest, CleanupResetsResources) {
 class HardwareInterfaceMockTest : public ::testing::Test {
 protected:
   void SetUp() override {
-    hw_ = std::make_unique<sts_hardware_interface::STSHardwareInterface>();
+    hw_ = std::make_unique<feetech_hardware_interface::FeetechHardwareInterface>();
     info_ = make_info();
     ASSERT_EQ(init_hw(*hw_, info_), CallbackReturn::SUCCESS);
 
@@ -821,7 +830,7 @@ protected:
     return nullptr;
   }
 
-  std::unique_ptr<sts_hardware_interface::STSHardwareInterface> hw_;
+  std::unique_ptr<feetech_hardware_interface::FeetechHardwareInterface> hw_;
   hardware_interface::HardwareInfo info_{};
   std::vector<hardware_interface::StateInterface::ConstSharedPtr> state_ifaces_;
   std::vector<hardware_interface::CommandInterface::SharedPtr> cmd_ifaces_;
@@ -900,7 +909,7 @@ TEST_F(HardwareInterfaceLifecycleTest, ShutdownSucceedsInAnyState) {
 
   // After configure
   {
-    sts_hardware_interface::STSHardwareInterface hw;
+    feetech_hardware_interface::FeetechHardwareInterface hw;
     ASSERT_EQ(init_hw(hw, info_), CallbackReturn::SUCCESS);
     ASSERT_EQ(hw.on_configure(unconfigured), CallbackReturn::SUCCESS);
     EXPECT_EQ(hw.on_shutdown(inactive), CallbackReturn::SUCCESS);
@@ -908,7 +917,7 @@ TEST_F(HardwareInterfaceLifecycleTest, ShutdownSucceedsInAnyState) {
 
   // After activate
   {
-    sts_hardware_interface::STSHardwareInterface hw;
+    feetech_hardware_interface::FeetechHardwareInterface hw;
     ASSERT_EQ(init_hw(hw, info_), CallbackReturn::SUCCESS);
     ASSERT_EQ(hw.on_configure(unconfigured), CallbackReturn::SUCCESS);
     ASSERT_EQ(hw.on_activate(inactive), CallbackReturn::SUCCESS);
@@ -934,7 +943,7 @@ TEST_F(HardwareInterfaceLifecycleTest, OnErrorSucceedsRegardlessOfState) {
 
   // After activate
   {
-    sts_hardware_interface::STSHardwareInterface hw;
+    feetech_hardware_interface::FeetechHardwareInterface hw;
     ASSERT_EQ(init_hw(hw, info_), CallbackReturn::SUCCESS);
     ASSERT_EQ(hw.on_configure(unconfigured), CallbackReturn::SUCCESS);
     ASSERT_EQ(hw.on_activate(inactive), CallbackReturn::SUCCESS);
@@ -1234,14 +1243,14 @@ class HardwareInterfaceMultiJointTest : public ::testing::Test
 protected:
   void SetUp() override
   {
-    hw_ = std::make_unique<sts_hardware_interface::STSHardwareInterface>();
+    hw_ = std::make_unique<feetech_hardware_interface::FeetechHardwareInterface>();
     info_ = make_two_motor_info();
     ASSERT_EQ(init_hw(*hw_, info_), CallbackReturn::SUCCESS);
     state_ifaces_ = hw_->on_export_state_interfaces();
     cmd_ifaces_ = hw_->on_export_command_interfaces();
   }
 
-  std::unique_ptr<sts_hardware_interface::STSHardwareInterface> hw_;
+  std::unique_ptr<feetech_hardware_interface::FeetechHardwareInterface> hw_;
   hardware_interface::HardwareInfo info_{};
   std::vector<hardware_interface::StateInterface::ConstSharedPtr> state_ifaces_;
   std::vector<hardware_interface::CommandInterface::SharedPtr> cmd_ifaces_;
@@ -1328,7 +1337,7 @@ TEST_F(HardwareInterfaceMultiJointTest, ShutdownSucceeds) {
 /** @brief Activate with reset disabled succeeds */
 TEST(HardwareInterfaceActivateResetTest, ActivateWithResetDisabledSucceeds) {
   // reset_states_on_activate = false → skips zeroing states, logs "preserving" message
-  sts_hardware_interface::STSHardwareInterface hw;
+  feetech_hardware_interface::FeetechHardwareInterface hw;
   auto info = make_valid_single_motor_info();
   info.hardware_parameters["reset_states_on_activate"] = "false";
   ASSERT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
@@ -1354,7 +1363,7 @@ double position_command_after_reactivate(
   const std::string & hold_param, const std::string & reset_param = "false",
   double cmd_before = 0.0)
 {
-  sts_hardware_interface::STSHardwareInterface hw;
+  feetech_hardware_interface::FeetechHardwareInterface hw;
   auto info = make_servo_info_with_vel_acc();
   info.hardware_parameters["reset_states_on_activate"] = reset_param;
   if (!hold_param.empty()) {
@@ -1424,7 +1433,7 @@ TEST(HardwareInterfaceHoldPositionTest, ExplicitFalseLeavesCommandUntouched) {
 /** @brief Velocity joint command is not affected */
 TEST(HardwareInterfaceHoldPositionTest, VelocityJointCommandIsNotAffected) {
   // Only position-mode joints are seeded; a velocity joint's command must survive activation.
-  sts_hardware_interface::STSHardwareInterface hw;
+  feetech_hardware_interface::FeetechHardwareInterface hw;
   auto info = make_valid_single_motor_info();
   info.hardware_parameters["hold_position_on_activate"] = "true";
   ASSERT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
@@ -1461,7 +1470,7 @@ class HardwareInterfacePwmMockTest : public ::testing::Test
 protected:
   void SetUp() override
   {
-    hw_ = std::make_unique<sts_hardware_interface::STSHardwareInterface>();
+    hw_ = std::make_unique<feetech_hardware_interface::FeetechHardwareInterface>();
     info_ = make_valid_effort_motor_info();
     ASSERT_EQ(init_hw(*hw_, info_), CallbackReturn::SUCCESS);
     state_ifaces_ = hw_->on_export_state_interfaces();
@@ -1501,7 +1510,7 @@ protected:
     return nullptr;
   }
 
-  std::unique_ptr<sts_hardware_interface::STSHardwareInterface> hw_;
+  std::unique_ptr<feetech_hardware_interface::FeetechHardwareInterface> hw_;
   hardware_interface::HardwareInfo info_{};
   std::vector<hardware_interface::StateInterface::ConstSharedPtr> state_ifaces_;
   std::vector<hardware_interface::CommandInterface::SharedPtr> cmd_ifaces_;
@@ -1555,7 +1564,7 @@ class HardwareInterfaceServoMockTest : public ::testing::Test
 protected:
   void SetUp() override
   {
-    hw_ = std::make_unique<sts_hardware_interface::STSHardwareInterface>();
+    hw_ = std::make_unique<feetech_hardware_interface::FeetechHardwareInterface>();
     info_ = make_servo_info_with_velocity();  // position + velocity for mock stepping tests
     ASSERT_EQ(init_hw(*hw_, info_), CallbackReturn::SUCCESS);
     state_ifaces_ = hw_->on_export_state_interfaces();
@@ -1595,7 +1604,7 @@ protected:
     return nullptr;
   }
 
-  std::unique_ptr<sts_hardware_interface::STSHardwareInterface> hw_;
+  std::unique_ptr<feetech_hardware_interface::FeetechHardwareInterface> hw_;
   hardware_interface::HardwareInfo info_{};
   std::vector<hardware_interface::StateInterface::ConstSharedPtr> state_ifaces_;
   std::vector<hardware_interface::CommandInterface::SharedPtr> cmd_ifaces_;
@@ -1719,19 +1728,19 @@ TEST_F(HardwareInterfaceServoMockTest, NegativePositionErrorStepsBackward) {
 TEST(HardwareInterfaceInitTest, CommandInterfaceRequirements) {
   // ServoModeWithPositionAndVelocity
   {
-    sts_hardware_interface::STSHardwareInterface hw;
+    feetech_hardware_interface::FeetechHardwareInterface hw;
     auto info = make_servo_info_with_velocity();
     EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
   }
   // ServoModeWithAllInterfaces
   {
-    sts_hardware_interface::STSHardwareInterface hw;
+    feetech_hardware_interface::FeetechHardwareInterface hw;
     auto info = make_servo_info_with_vel_acc();
     EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
   }
   // ServoModeWithoutPositionReturnsError
   {
-    sts_hardware_interface::STSHardwareInterface hw;
+    feetech_hardware_interface::FeetechHardwareInterface hw;
     hardware_interface::HardwareInfo info{};
     info.hardware_parameters["serial_port"] = "/dev/ttyACM0";
     info.hardware_parameters["enable_mock_mode"] = "true";
@@ -1751,13 +1760,13 @@ TEST(HardwareInterfaceInitTest, CommandInterfaceRequirements) {
   }
   // VelocityModeWithVelocityOnly
   {
-    sts_hardware_interface::STSHardwareInterface hw;
+    feetech_hardware_interface::FeetechHardwareInterface hw;
     auto info = make_velocity_info_no_acc();
     EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
   }
   // VelocityModeWithoutVelocityReturnsError
   {
-    sts_hardware_interface::STSHardwareInterface hw;
+    feetech_hardware_interface::FeetechHardwareInterface hw;
     hardware_interface::HardwareInfo info{};
     info.hardware_parameters["serial_port"] = "/dev/ttyACM0";
     info.hardware_parameters["enable_mock_mode"] = "true";
@@ -1791,7 +1800,7 @@ TEST(HardwareInterfaceInitTest, ProportionalParameterValidation) {
   // InvalidProportionalAccDeadbandReturnsError
   {
     for (const char * val : {"-0.1", "not_a_number"}) {
-      sts_hardware_interface::STSHardwareInterface hw;
+      feetech_hardware_interface::FeetechHardwareInterface hw;
       auto info = make_valid_single_motor_info();
       info.hardware_parameters["proportional_acc_deadband"] = val;
       EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR) << "value=\"" << val << "\" should fail";
@@ -1800,7 +1809,7 @@ TEST(HardwareInterfaceInitTest, ProportionalParameterValidation) {
   // ValidProportionalAccDeadbandSucceeds
   {
     for (const char * val : {"0.0", "0.1"}) {
-      sts_hardware_interface::STSHardwareInterface hw;
+      feetech_hardware_interface::FeetechHardwareInterface hw;
       auto info = make_valid_single_motor_info();
       info.hardware_parameters["proportional_acc_deadband"] = val;
       EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS) << "value=\"" << val << "\" should succeed";
@@ -1809,7 +1818,7 @@ TEST(HardwareInterfaceInitTest, ProportionalParameterValidation) {
   // InvalidProportionalVelDeadbandReturnsError
   {
     for (const char * val : {"-0.01", "not_a_number"}) {
-      sts_hardware_interface::STSHardwareInterface hw;
+      feetech_hardware_interface::FeetechHardwareInterface hw;
       auto info = make_valid_single_motor_info();
       info.hardware_parameters["proportional_vel_deadband"] = val;
       EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR) << "value=\"" << val << "\" should fail";
@@ -1818,7 +1827,7 @@ TEST(HardwareInterfaceInitTest, ProportionalParameterValidation) {
   // ValidProportionalVelDeadbandSucceeds
   {
     for (const char * val : {"0.0", "0.05"}) {
-      sts_hardware_interface::STSHardwareInterface hw;
+      feetech_hardware_interface::FeetechHardwareInterface hw;
       auto info = make_valid_single_motor_info();
       info.hardware_parameters["proportional_vel_deadband"] = val;
       EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS) << "value=\"" << val << "\" should succeed";
@@ -1827,7 +1836,7 @@ TEST(HardwareInterfaceInitTest, ProportionalParameterValidation) {
   // InvalidProportionalVelMaxReturnsError
   {
     for (const char * val : {"-1", "3401", "not_a_number"}) {
-      sts_hardware_interface::STSHardwareInterface hw;
+      feetech_hardware_interface::FeetechHardwareInterface hw;
       auto info = make_valid_position_motor_info();
       info.hardware_parameters["proportional_vel_max"] = val;
       EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR) << "value=\"" << val << "\" should fail";
@@ -1835,7 +1844,7 @@ TEST(HardwareInterfaceInitTest, ProportionalParameterValidation) {
   }
   // ProportionalVelMaxZeroSucceeds
   {
-    sts_hardware_interface::STSHardwareInterface hw;
+    feetech_hardware_interface::FeetechHardwareInterface hw;
     auto info = make_valid_position_motor_info();
     info.hardware_parameters["proportional_vel_max"] = "0";
     EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
@@ -1843,7 +1852,7 @@ TEST(HardwareInterfaceInitTest, ProportionalParameterValidation) {
   // ProportionalVelMaxWithSingleServoJointWarnsButSucceeds
   {
     // joints) but the configuration is still considered valid → SUCCESS
-    sts_hardware_interface::STSHardwareInterface hw;
+    feetech_hardware_interface::FeetechHardwareInterface hw;
     auto info = make_valid_position_motor_info();
     info.hardware_parameters["proportional_vel_max"] = "500";
     EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
@@ -1872,13 +1881,13 @@ TEST(HardwareInterfaceReadonlyTest, ReadonlyJointExports) {
   // ReadonlyJointOnInitSucceeds
   {
     // rather than rejected for missing required interfaces.
-    sts_hardware_interface::STSHardwareInterface hw;
+    feetech_hardware_interface::FeetechHardwareInterface hw;
     auto info = make_readonly_joint_info();
     EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
   }
   // ReadonlyJointExportsNoCommandInterfaces
   {
-    sts_hardware_interface::STSHardwareInterface hw;
+    feetech_hardware_interface::FeetechHardwareInterface hw;
     auto info = make_readonly_joint_info();
     ASSERT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
 
@@ -1887,7 +1896,7 @@ TEST(HardwareInterfaceReadonlyTest, ReadonlyJointExports) {
   }
   // ReadonlyJointStillExportsStateInterfaces
   {
-    sts_hardware_interface::STSHardwareInterface hw;
+    feetech_hardware_interface::FeetechHardwareInterface hw;
     auto info = make_readonly_joint_info();
     ASSERT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
 
@@ -1897,7 +1906,7 @@ TEST(HardwareInterfaceReadonlyTest, ReadonlyJointExports) {
   // MixedReadonlyAndWritableJointsExportCorrectly
   {
     // only from the writable joint, state interfaces come from both.
-    sts_hardware_interface::STSHardwareInterface hw;
+    feetech_hardware_interface::FeetechHardwareInterface hw;
     auto info = make_mixed_readonly_info();
     ASSERT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
 
@@ -1909,7 +1918,7 @@ TEST(HardwareInterfaceReadonlyTest, ReadonlyJointExports) {
 
 /** @brief Readonly joint full lifecycle succeeds */
 TEST_F(HardwareInterfaceLifecycleTest, ReadonlyJointFullLifecycleSucceeds) {
-  sts_hardware_interface::STSHardwareInterface hw;
+  feetech_hardware_interface::FeetechHardwareInterface hw;
   auto info = make_readonly_joint_info();
   ASSERT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
 
@@ -1943,7 +1952,7 @@ TEST(HardwareInterfaceInitTest, ServoRegisterParameterValidation) {
   {
     for (const char * param : {"p_coefficient", "d_coefficient", "i_coefficient"}) {
       for (const char * val : {"-1", "256", "not_a_number"}) {
-        sts_hardware_interface::STSHardwareInterface hw;
+        feetech_hardware_interface::FeetechHardwareInterface hw;
         auto info = make_valid_position_motor_info();  // mode 0: all three apply
         info.joints[0].parameters[param] = val;
         EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR)
@@ -1955,7 +1964,7 @@ TEST(HardwareInterfaceInitTest, ServoRegisterParameterValidation) {
   {
     for (const char * param : {"p_coefficient", "d_coefficient", "i_coefficient"}) {
       for (const char * val : {"0", "128", "255"}) {
-        sts_hardware_interface::STSHardwareInterface hw;
+        feetech_hardware_interface::FeetechHardwareInterface hw;
         auto info = make_valid_position_motor_info();
         info.joints[0].parameters[param] = val;
         EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS)
@@ -1966,7 +1975,7 @@ TEST(HardwareInterfaceInitTest, ServoRegisterParameterValidation) {
   // DCoefficientInVelocityModeIsIgnoredNotRejected
   {
     // not rejected.
-    sts_hardware_interface::STSHardwareInterface hw;
+    feetech_hardware_interface::FeetechHardwareInterface hw;
     auto info = make_valid_single_motor_info();  // mode 1
     info.joints[0].parameters["d_coefficient"] = "100";
     EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
@@ -1974,7 +1983,7 @@ TEST(HardwareInterfaceInitTest, ServoRegisterParameterValidation) {
   // PidCoefficientsInPwmModeAreIgnoredNotRejected
   {
     // with a warning, not rejected — even an otherwise-out-of-range value.
-    sts_hardware_interface::STSHardwareInterface hw;
+    feetech_hardware_interface::FeetechHardwareInterface hw;
     auto info = make_valid_effort_motor_info();  // mode 2
     info.joints[0].parameters["p_coefficient"] = "999";
     info.joints[0].parameters["d_coefficient"] = "999";
@@ -1984,7 +1993,7 @@ TEST(HardwareInterfaceInitTest, ServoRegisterParameterValidation) {
   // InvalidProtectionCurrentReturnsError
   {
     for (const char * val : {"-1", "65536", "not_a_number"}) {
-      sts_hardware_interface::STSHardwareInterface hw;
+      feetech_hardware_interface::FeetechHardwareInterface hw;
       auto info = make_valid_single_motor_info();
       info.joints[0].parameters["protection_current"] = val;
       EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR) << "value=\"" << val << "\" should fail";
@@ -1993,7 +2002,7 @@ TEST(HardwareInterfaceInitTest, ServoRegisterParameterValidation) {
   // ValidProtectionCurrentSucceeds
   {
     for (const char * val : {"0", "462", "65535"}) {
-      sts_hardware_interface::STSHardwareInterface hw;
+      feetech_hardware_interface::FeetechHardwareInterface hw;
       auto info = make_valid_single_motor_info();
       info.joints[0].parameters["protection_current"] = val;
       EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS) << "value=\"" << val << "\" should succeed";
@@ -2002,7 +2011,7 @@ TEST(HardwareInterfaceInitTest, ServoRegisterParameterValidation) {
   // InvalidOverloadTorqueReturnsError
   {
     for (const char * val : {"-1", "255", "not_a_number"}) {
-      sts_hardware_interface::STSHardwareInterface hw;
+      feetech_hardware_interface::FeetechHardwareInterface hw;
       auto info = make_valid_single_motor_info();
       info.joints[0].parameters["overload_torque"] = val;
       EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR) << "value=\"" << val << "\" should fail";
@@ -2011,7 +2020,7 @@ TEST(HardwareInterfaceInitTest, ServoRegisterParameterValidation) {
   // ValidOverloadTorqueSucceeds
   {
     for (const char * val : {"0", "128", "254"}) {
-      sts_hardware_interface::STSHardwareInterface hw;
+      feetech_hardware_interface::FeetechHardwareInterface hw;
       auto info = make_valid_single_motor_info();
       info.joints[0].parameters["overload_torque"] = val;
       EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS) << "value=\"" << val << "\" should succeed";
@@ -2020,7 +2029,7 @@ TEST(HardwareInterfaceInitTest, ServoRegisterParameterValidation) {
   // InvalidReturnDelayReturnsError
   {
     for (const char * val : {"-1", "255", "not_a_number"}) {
-      sts_hardware_interface::STSHardwareInterface hw;
+      feetech_hardware_interface::FeetechHardwareInterface hw;
       auto info = make_valid_single_motor_info();
       info.joints[0].parameters["return_delay"] = val;
       EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR) << "value=\"" << val << "\" should fail";
@@ -2029,7 +2038,7 @@ TEST(HardwareInterfaceInitTest, ServoRegisterParameterValidation) {
   // ValidReturnDelaySucceeds
   {
     for (const char * val : {"0", "128", "254"}) {
-      sts_hardware_interface::STSHardwareInterface hw;
+      feetech_hardware_interface::FeetechHardwareInterface hw;
       auto info = make_valid_single_motor_info();
       info.joints[0].parameters["return_delay"] = val;
       EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS) << "value=\"" << val << "\" should succeed";
@@ -2075,7 +2084,7 @@ TEST(HardwareInterfaceInitTest, MixedModelsAndModesOnOneBusSucceed) {
     joint.command_interfaces.push_back(iface);
     info.joints.push_back(joint);
   }
-  sts_hardware_interface::STSHardwareInterface hw;
+  feetech_hardware_interface::FeetechHardwareInterface hw;
   EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
 }
 
@@ -2091,7 +2100,7 @@ TEST(HardwareInterfaceInitTest, InternalControlParameterValidation) {
   // InvalidInternalMaxVelReturnsError
   {
     for (const char * val : {"-1", "255", "not_a_number"}) {
-      sts_hardware_interface::STSHardwareInterface hw;
+      feetech_hardware_interface::FeetechHardwareInterface hw;
       auto info = make_valid_single_motor_info();
       info.joints[0].parameters["internal_max_vel"] = val;
       EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR) << "value=\"" << val << "\" should fail";
@@ -2100,7 +2109,7 @@ TEST(HardwareInterfaceInitTest, InternalControlParameterValidation) {
   // ValidInternalMaxVelSucceeds
   {
     for (const char * val : {"0", "68", "254"}) {
-      sts_hardware_interface::STSHardwareInterface hw;
+      feetech_hardware_interface::FeetechHardwareInterface hw;
       auto info = make_valid_single_motor_info();
       info.joints[0].parameters["internal_max_vel"] = val;
       EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS) << "value=\"" << val << "\" should succeed";
@@ -2109,7 +2118,7 @@ TEST(HardwareInterfaceInitTest, InternalControlParameterValidation) {
   // InvalidInternalMaxAccReturnsError
   {
     for (const char * val : {"-1", "255", "not_a_number"}) {
-      sts_hardware_interface::STSHardwareInterface hw;
+      feetech_hardware_interface::FeetechHardwareInterface hw;
       auto info = make_valid_single_motor_info();
       info.joints[0].parameters["internal_max_acc"] = val;
       EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR) << "value=\"" << val << "\" should fail";
@@ -2118,7 +2127,7 @@ TEST(HardwareInterfaceInitTest, InternalControlParameterValidation) {
   // ValidInternalMaxAccSucceeds
   {
     for (const char * val : {"0", "50", "254"}) {
-      sts_hardware_interface::STSHardwareInterface hw;
+      feetech_hardware_interface::FeetechHardwareInterface hw;
       auto info = make_valid_single_motor_info();
       info.joints[0].parameters["internal_max_acc"] = val;
       EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS) << "value=\"" << val << "\" should succeed";
@@ -2127,7 +2136,7 @@ TEST(HardwareInterfaceInitTest, InternalControlParameterValidation) {
   // InvalidInternalAccCoeffReturnsError
   {
     for (const char * val : {"-1", "255", "not_a_number"}) {
-      sts_hardware_interface::STSHardwareInterface hw;
+      feetech_hardware_interface::FeetechHardwareInterface hw;
       auto info = make_valid_single_motor_info();
       info.joints[0].parameters["internal_acc_coeff"] = val;
       EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR) << "value=\"" << val << "\" should fail";
@@ -2136,7 +2145,7 @@ TEST(HardwareInterfaceInitTest, InternalControlParameterValidation) {
   // ValidInternalAccCoeffSucceeds
   {
     for (const char * val : {"0", "1", "100", "254"}) {
-      sts_hardware_interface::STSHardwareInterface hw;
+      feetech_hardware_interface::FeetechHardwareInterface hw;
       auto info = make_valid_single_motor_info();
       info.joints[0].parameters["internal_acc_coeff"] = val;
       EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS) << "value=\"" << val << "\" should succeed";
@@ -2145,7 +2154,7 @@ TEST(HardwareInterfaceInitTest, InternalControlParameterValidation) {
   // InvalidInternalControlPeriodReturnsError
   {
     for (const char * val : {"-1", "0", "255", "not_a_number"}) {
-      sts_hardware_interface::STSHardwareInterface hw;
+      feetech_hardware_interface::FeetechHardwareInterface hw;
       auto info = make_valid_single_motor_info();
       info.joints[0].parameters["internal_control_period"] = val;
       EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR) << "value=\"" << val << "\" should fail";
@@ -2154,7 +2163,7 @@ TEST(HardwareInterfaceInitTest, InternalControlParameterValidation) {
   // ValidInternalControlPeriodSucceeds
   {
     for (const char * val : {"1", "10", "20", "254"}) {
-      sts_hardware_interface::STSHardwareInterface hw;
+      feetech_hardware_interface::FeetechHardwareInterface hw;
       auto info = make_valid_single_motor_info();
       info.joints[0].parameters["internal_control_period"] = val;
       EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS) << "value=\"" << val << "\" should succeed";
@@ -2163,7 +2172,7 @@ TEST(HardwareInterfaceInitTest, InternalControlParameterValidation) {
   // InvalidDeadbandReturnsError
   {
     for (const char * val : {"-1", "256", "not_a_number"}) {
-      sts_hardware_interface::STSHardwareInterface hw;
+      feetech_hardware_interface::FeetechHardwareInterface hw;
       auto info = make_valid_position_motor_info();  // mode 0
       info.joints[0].parameters["deadband"] = val;
       EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR) << "value=\"" << val << "\" should fail";
@@ -2172,7 +2181,7 @@ TEST(HardwareInterfaceInitTest, InternalControlParameterValidation) {
   // ValidDeadbandSucceeds
   {
     for (const char * val : {"0", "128", "255"}) {
-      sts_hardware_interface::STSHardwareInterface hw;
+      feetech_hardware_interface::FeetechHardwareInterface hw;
       auto info = make_valid_position_motor_info();  // mode 0
       info.joints[0].parameters["deadband"] = val;
       EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS) << "value=\"" << val << "\" should succeed";
@@ -2181,7 +2190,7 @@ TEST(HardwareInterfaceInitTest, InternalControlParameterValidation) {
   // DeadbandOutsideModeZeroIsIgnoredNotRejected
   {
     // warning, not rejected — even an otherwise-out-of-range value.
-    sts_hardware_interface::STSHardwareInterface hw;
+    feetech_hardware_interface::FeetechHardwareInterface hw;
     auto info = make_valid_single_motor_info();  // mode 1
     info.joints[0].parameters["deadband"] = "999";
     EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);
@@ -2207,7 +2216,7 @@ TEST_F(HardwareInterfaceLifecycleTest, OneKeyCalibrationServiceCreatedRegardless
   ASSERT_EQ(hw_->on_configure(unconfigured), CallbackReturn::SUCCESS);
 
   auto client_node = rclcpp::Node::make_shared("test_calib_client_node");
-  auto client = client_node->create_client<sts_hardware_interface::srv::OneKeyCalibration>(
+  auto client = client_node->create_client<feetech_hardware_interface::srv::OneKeyCalibration>(
     "/one_key_calibration");
   EXPECT_TRUE(client->wait_for_service(std::chrono::seconds(5)));
 }
@@ -2220,7 +2229,7 @@ protected:
     HardwareInterfaceServoMockTest::SetUp();
     client_node_ = rclcpp::Node::make_shared("test_one_key_calib_client_node");
     calib_client_ =
-      client_node_->create_client<sts_hardware_interface::srv::OneKeyCalibration>(
+      client_node_->create_client<feetech_hardware_interface::srv::OneKeyCalibration>(
         "/one_key_calibration");
   }
 
@@ -2233,10 +2242,10 @@ protected:
 
   /// Call /one_key_calibration and wait for the response, spinning both the
   /// client node and hw_'s internal node (via hw_->read()) until it resolves.
-  sts_hardware_interface::srv::OneKeyCalibration::Response::SharedPtr call_calibration(
+  feetech_hardware_interface::srv::OneKeyCalibration::Response::SharedPtr call_calibration(
     const std::vector<uint16_t> & motor_ids = {})
   {
-    auto req = std::make_shared<sts_hardware_interface::srv::OneKeyCalibration::Request>();
+    auto req = std::make_shared<feetech_hardware_interface::srv::OneKeyCalibration::Request>();
     req->motor_ids = motor_ids;
     auto future = calib_client_->async_send_request(req);
 
@@ -2254,7 +2263,7 @@ protected:
   }
 
   std::shared_ptr<rclcpp::Node> client_node_;
-  rclcpp::Client<sts_hardware_interface::srv::OneKeyCalibration>::SharedPtr calib_client_;
+  rclcpp::Client<feetech_hardware_interface::srv::OneKeyCalibration>::SharedPtr calib_client_;
 };
 
 /** @brief info_ (from make_servo_info_with_velocity) has a mode-0 joint, so */
@@ -2291,9 +2300,9 @@ TEST_F(HardwareInterfaceOneKeyCalibrationTest, SetsPositionToEncoderMidpoint) {
   double position_val = 0.0;
   (void)position->get_value(position_val, true);
 
-  const double expected = sts_hardware_interface::conversions::raw_position_to_radians(
-    sts_hardware_interface::conversions::STS_MIDPOINT_RAW_POSITION,
-    sts_hardware_interface::conversions::STS_DEFAULT_CENTER);
+  const double expected = feetech_hardware_interface::conversions::raw_position_to_radians(
+    feetech_hardware_interface::conversions::STS_MIDPOINT_RAW_POSITION,
+    feetech_hardware_interface::conversions::STS_DEFAULT_CENTER);
   EXPECT_NEAR(position_val, expected, 1e-9);
 }
 
@@ -2313,17 +2322,17 @@ TEST_F(HardwareInterfaceMockTest, VelocityModeMotorCanBeExplicitlyCalibrated) {
   // explicit request for that motor_id must be accepted, not rejected for
   // being the "wrong" mode.
   auto client_node = rclcpp::Node::make_shared("test_velocity_calib_client_node");
-  auto client = client_node->create_client<sts_hardware_interface::srv::OneKeyCalibration>(
+  auto client = client_node->create_client<feetech_hardware_interface::srv::OneKeyCalibration>(
     "/one_key_calibration");
   ASSERT_TRUE(client->wait_for_service(std::chrono::seconds(5)));
 
-  auto req = std::make_shared<sts_hardware_interface::srv::OneKeyCalibration::Request>();
+  auto req = std::make_shared<feetech_hardware_interface::srv::OneKeyCalibration::Request>();
   req->motor_ids = {1};
   auto future = client->async_send_request(req);
 
   rclcpp::Time t(0, 0, RCL_ROS_TIME);
   rclcpp::Duration d(0, 0);
-  sts_hardware_interface::srv::OneKeyCalibration::Response::SharedPtr res;
+  feetech_hardware_interface::srv::OneKeyCalibration::Response::SharedPtr res;
   for (int i = 0; i < 50 && !res; ++i) {
     rclcpp::spin_some(client_node);
     hw_->read(t, d);
@@ -2351,7 +2360,7 @@ static hardware_interface::HardwareInfo make_hls_info(int mode)
 TEST(HlsInit, AcceptsAllFourModes)
 {
   for (int mode = 0; mode <= 3; ++mode) {
-    sts_hardware_interface::STSHardwareInterface hw;
+    feetech_hardware_interface::FeetechHardwareInterface hw;
     EXPECT_EQ(init_hw(hw, make_hls_info(mode)), CallbackReturn::SUCCESS) << "mode " << mode;
   }
 }
@@ -2362,7 +2371,7 @@ TEST(HlsInit, RejectsSettingsThatDoNotFitTheSeries)
     {"motor_series", "scs"}, {"deadband", "17"}, {"protection_current", "3000"},
     {"current_limit", "0"}, {"current_limit", "abc"}, {"torque_limit", "1.5"}};
   for (const auto & [param, value] : bad) {
-    sts_hardware_interface::STSHardwareInterface hw;
+    feetech_hardware_interface::FeetechHardwareInterface hw;
     auto info = make_hls_info(0);
     info.joints[0].parameters[param] = value;
     EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR) << param << "=" << value;
@@ -2371,7 +2380,7 @@ TEST(HlsInit, RejectsSettingsThatDoNotFitTheSeries)
 
 TEST(HlsInit, IgnoresStsOnlyRegisters)
 {
-  sts_hardware_interface::STSHardwareInterface hw;
+  feetech_hardware_interface::FeetechHardwareInterface hw;
   auto info = make_hls_info(0);
   for (const char * param : {"overload_torque", "return_delay", "internal_max_vel",
       "internal_max_acc", "internal_acc_coeff", "internal_control_period"})
@@ -2386,7 +2395,7 @@ TEST(HlsInit, StsRejectsHlsOnlySettings)
   for (const auto & [param, value] : std::vector<std::pair<std::string, std::string>>{
       {"operating_mode", "3"}, {"current_limit", "1.0"}, {"torque_limit", "0.5"}, {"multi_turn", "true"}})
   {
-    sts_hardware_interface::STSHardwareInterface hw;
+    feetech_hardware_interface::FeetechHardwareInterface hw;
     auto info = make_valid_effort_motor_info();
     info.joints[0].parameters[param] = value;
     EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR) << param;
@@ -2395,7 +2404,7 @@ TEST(HlsInit, StsRejectsHlsOnlySettings)
 
 TEST(HlsInit, AcceptsHlsSettings)
 {
-  sts_hardware_interface::STSHardwareInterface hw;
+  feetech_hardware_interface::FeetechHardwareInterface hw;
   auto info = make_hls_info(0);
   info.joints[0].parameters["current_limit"] = "1.5";
   info.joints[0].parameters["torque_limit"] = "0.5";
@@ -2409,7 +2418,7 @@ TEST(HlsInit, AcceptsHlsSettings)
 
 TEST(HlsInit, SharesOneBusWithSts)
 {
-  sts_hardware_interface::STSHardwareInterface hw;
+  feetech_hardware_interface::FeetechHardwareInterface hw;
   auto info = make_hls_info(2);
   info.joints.push_back(make_valid_position_motor_info().joints[0]);
   EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS);

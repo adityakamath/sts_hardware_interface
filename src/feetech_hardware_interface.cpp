@@ -1,7 +1,7 @@
-/** @file sts_hardware_interface.cpp
+/** @file feetech_hardware_interface.cpp
  * @brief ros2_control hardware interface implementation for Feetech SMS_STS servo motors */
 
-#include "sts_hardware_interface/sts_hardware_interface.hpp"
+#include "feetech_hardware_interface/feetech_hardware_interface.hpp"
 
 #include <scservo/SMS_STS.h>
 
@@ -14,7 +14,7 @@
 #include <thread>
 #include <vector>
 
-namespace sts_hardware_interface
+namespace feetech_hardware_interface
 {
 
 namespace {
@@ -47,7 +47,7 @@ struct SdkPort : SMS_STS
 };
 }  // namespace
 
-void STSHardwareInterface::arm_crash_torque_off()
+void FeetechHardwareInterface::arm_crash_torque_off()
 {
   std::vector<uint8_t> ids;
   for (const auto & joint : joints_) {
@@ -63,8 +63,8 @@ void STSHardwareInterface::arm_crash_torque_off()
 /// EEPROM settings in EepromReg order (the table index is the register). mode_mask lists the
 /// operating modes a register exists in: the D gain and deadband only in position mode, PID not
 /// in PWM mode. Register addresses are noted per row.
-const std::array<STSHardwareInterface::EepromSpec, STSHardwareInterface::EEPROM_REG_COUNT> &
-STSHardwareInterface::eeprom_specs()
+const std::array<FeetechHardwareInterface::EepromSpec, FeetechHardwareInterface::EEPROM_REG_COUNT> &
+FeetechHardwareInterface::eeprom_specs()
 {
   constexpr unsigned kAllModes = (1u << MODE_SERVO) | (1u << MODE_VELOCITY) | (1u << MODE_PWM);
   constexpr unsigned kServoOnly = 1u << MODE_SERVO;
@@ -99,7 +99,7 @@ STSHardwareInterface::eeprom_specs()
 }
 
 /** @brief Parse URDF parameters and validate configuration */
-hardware_interface::CallbackReturn STSHardwareInterface::on_init(
+hardware_interface::CallbackReturn FeetechHardwareInterface::on_init(
   const hardware_interface::HardwareComponentInterfaceParams & params)
 {
   // Base class stores info_ and prepares the framework-owned interface handles
@@ -110,9 +110,9 @@ hardware_interface::CallbackReturn STSHardwareInterface::on_init(
   }
 
   // Initialize logger
-  logger_ = rclcpp::get_logger("STSHardwareInterface");
+  logger_ = rclcpp::get_logger("FeetechHardwareInterface");
 
-  RCLCPP_INFO(logger_, "Initializing STS Hardware Interface: %s", info_.name.c_str());
+  RCLCPP_INFO(logger_, "Initializing Feetech hardware interface: %s", info_.name.c_str());
 
   // ===== Parse hardware-level parameters =====
   try {
@@ -704,19 +704,19 @@ hardware_interface::CallbackReturn STSHardwareInterface::on_init(
 }
 
 /** @brief Initialize serial communication and verify motors */
-hardware_interface::CallbackReturn STSHardwareInterface::on_configure(
+hardware_interface::CallbackReturn FeetechHardwareInterface::on_configure(
   const rclcpp_lifecycle::State & /*previous_state*/)
 {
-  RCLCPP_INFO(logger_, "Configuring STS hardware interface...");
+  RCLCPP_INFO(logger_, "Configuring Feetech hardware interface...");
 
   bind_handles();
 
   // Create ROS 2 node for emergency stop service (both mock and real hardware)
   if (!node_) {
-    node_ = std::make_shared<rclcpp::Node>("sts_hardware_interface_node");
+    node_ = std::make_shared<rclcpp::Node>("feetech_hardware_interface_node");
     RCLCPP_INFO(logger_, "Created ROS 2 node for emergency stop service");
 
-    // Ping retry/backoff, yaml-configurable via /**/sts_hardware_interface_node.
+    // Ping retry/backoff, yaml-configurable via /**/feetech_hardware_interface_node.
     node_->declare_parameter<int>("configure_ping_retry_attempts", configure_ping_retry_attempts_);
     node_->declare_parameter<int>("configure_ping_retry_delay_ms", configure_ping_retry_delay_ms_);
     node_->declare_parameter<int>("recovery_ping_retry_attempts", recovery_ping_retry_attempts_);
@@ -730,14 +730,14 @@ hardware_interface::CallbackReturn STSHardwareInterface::on_configure(
   // Create emergency stop service server (both mock and real hardware)
   emergency_stop_service_ = node_->create_service<std_srvs::srv::SetBool>(
     "emergency_stop",
-    std::bind(&STSHardwareInterface::emergency_stop_callback, this,
+    std::bind(&FeetechHardwareInterface::emergency_stop_callback, this,
       std::placeholders::_1, std::placeholders::_2));
 
   // One-key midpoint calibration is a general hardware-maintenance utility:
   // CalibrationOfs is a protocol-level servo command, independent of operating_mode.
-  one_key_calibration_service_ = node_->create_service<sts_hardware_interface::srv::OneKeyCalibration>(
+  one_key_calibration_service_ = node_->create_service<feetech_hardware_interface::srv::OneKeyCalibration>(
     "one_key_calibration",
-    std::bind(&STSHardwareInterface::one_key_calibration_callback, this,
+    std::bind(&FeetechHardwareInterface::one_key_calibration_callback, this,
       std::placeholders::_1, std::placeholders::_2));
 
   // Enable service introspection: publishes full request/response content to
@@ -943,12 +943,12 @@ hardware_interface::CallbackReturn STSHardwareInterface::on_configure(
 }
 
 /** @brief Set operating modes, enable torque, and read initial states */
-hardware_interface::CallbackReturn STSHardwareInterface::on_activate(
+hardware_interface::CallbackReturn FeetechHardwareInterface::on_activate(
   const rclcpp_lifecycle::State & /*previous_state*/)
 {
   RCLCPP_INFO(
     logger_,
-    "Activating STS hardware interface...");
+    "Activating Feetech hardware interface...");
 
   // Skip hardware activation in mock mode
   if (enable_mock_mode_) {
@@ -1023,7 +1023,7 @@ hardware_interface::CallbackReturn STSHardwareInterface::on_activate(
 
 /** @brief Describe the state interfaces not declared in the URDF (all 7 are always exported) */
 std::vector<hardware_interface::InterfaceDescription>
-STSHardwareInterface::export_unlisted_state_interface_descriptions()
+FeetechHardwareInterface::export_unlisted_state_interface_descriptions()
 {
   std::vector<hardware_interface::InterfaceDescription> descriptions;
 
@@ -1044,7 +1044,7 @@ STSHardwareInterface::export_unlisted_state_interface_descriptions()
 }
 
 /** @brief Fetch the framework-owned handles and set initial values on first bind */
-void STSHardwareInterface::bind_handles()
+void FeetechHardwareInterface::bind_handles()
 {
   const bool first_bind = !handles_bound_;
   const size_t num_joints = joints_.size();
@@ -1075,7 +1075,7 @@ void STSHardwareInterface::bind_handles()
 }
 
 /** @brief Value of a command that is not declared in the URDF or not yet written */
-double STSHardwareInterface::cmd_default(CmdKind kind, size_t i) const
+double FeetechHardwareInterface::cmd_default(CmdKind kind, size_t i) const
 {
   // Position-mode joints need a non-zero ACC or the servo ignores the Speed we send
   // (see DEFAULT_ACCELERATION). Velocity-mode (wheel) joints keep ACC=0 for proportional scaling.
@@ -1094,7 +1094,7 @@ double STSHardwareInterface::cmd_default(CmdKind kind, size_t i) const
 }
 
 /** @brief Read a joint state (0.0 if the handle is absent) */
-double STSHardwareInterface::state_val(StateKind kind, size_t i) const
+double FeetechHardwareInterface::state_val(StateKind kind, size_t i) const
 {
   const auto & handle = state_handles_[kind][i];
   double value = 0.0;
@@ -1103,14 +1103,14 @@ double STSHardwareInterface::state_val(StateKind kind, size_t i) const
 }
 
 /** @brief Write a joint state (no-op if the handle is absent) */
-void STSHardwareInterface::put_state(StateKind kind, size_t i, double value)
+void FeetechHardwareInterface::put_state(StateKind kind, size_t i, double value)
 {
   const auto & handle = state_handles_[kind][i];
   if (handle) (void)set_state(handle, value, true);
 }
 
 /** @brief Read a joint command (cmd_default() if the interface is not declared) */
-double STSHardwareInterface::cmd_val(CmdKind kind, size_t i) const
+double FeetechHardwareInterface::cmd_val(CmdKind kind, size_t i) const
 {
   const auto & handle = cmd_handles_[kind][i];
   double value = cmd_default(kind, i);
@@ -1119,14 +1119,14 @@ double STSHardwareInterface::cmd_val(CmdKind kind, size_t i) const
 }
 
 /** @brief Write a joint command (no-op if the interface is not declared) */
-void STSHardwareInterface::put_cmd(CmdKind kind, size_t i, double value)
+void FeetechHardwareInterface::put_cmd(CmdKind kind, size_t i, double value)
 {
   const auto & handle = cmd_handles_[kind][i];
   if (handle) (void)set_command(handle, value, true);
 }
 
 /** @brief Read motor states from hardware */
-hardware_interface::return_type STSHardwareInterface::read(
+hardware_interface::return_type FeetechHardwareInterface::read(
   const rclcpp::Time & /*time*/, const rclcpp::Duration & period)
 {
   // Process ROS 2 callbacks (the /emergency_stop and /one_key_calibration services)
@@ -1318,7 +1318,7 @@ hardware_interface::return_type STSHardwareInterface::read(
 }
 
 /** @brief Send commands to motors based on operating mode */
-hardware_interface::return_type STSHardwareInterface::write(
+hardware_interface::return_type FeetechHardwareInterface::write(
   const rclcpp::Time & /*time*/, const rclcpp::Duration & /*period*/)
 {
   // Mock mode: skip hardware writes
@@ -1669,12 +1669,12 @@ hardware_interface::return_type STSHardwareInterface::write(
 }
 
 /** @brief Stop motors and disable torque */
-hardware_interface::CallbackReturn STSHardwareInterface::on_deactivate(
+hardware_interface::CallbackReturn FeetechHardwareInterface::on_deactivate(
   const rclcpp_lifecycle::State & /*previous_state*/)
 {
   RCLCPP_INFO(
     logger_,
-    "Deactivating STS hardware interface...");
+    "Deactivating Feetech hardware interface...");
 
   // Skip hardware deactivation in mock mode
   if (enable_mock_mode_) {
@@ -1709,10 +1709,10 @@ hardware_interface::CallbackReturn STSHardwareInterface::on_deactivate(
 }
 
 /** @brief Close serial connection and release resources */
-hardware_interface::CallbackReturn STSHardwareInterface::on_cleanup(
+hardware_interface::CallbackReturn FeetechHardwareInterface::on_cleanup(
   const rclcpp_lifecycle::State & /*previous_state*/)
 {
-  RCLCPP_INFO(logger_, "Cleaning up STS hardware interface...");
+  RCLCPP_INFO(logger_, "Cleaning up Feetech hardware interface...");
 
   // Disable torque on all motors before closing connection (skip in mock mode)
   if (servo_ && !enable_mock_mode_) {
@@ -1746,10 +1746,10 @@ hardware_interface::CallbackReturn STSHardwareInterface::on_cleanup(
 }
 
 /** @brief Emergency shutdown - stop all motors and close connection */
-hardware_interface::CallbackReturn STSHardwareInterface::on_shutdown(
+hardware_interface::CallbackReturn FeetechHardwareInterface::on_shutdown(
   const rclcpp_lifecycle::State & /*previous_state*/)
 {
-  RCLCPP_INFO(logger_, "Shutting down STS hardware interface...");
+  RCLCPP_INFO(logger_, "Shutting down Feetech hardware interface...");
 
   // Skip hardware shutdown in mock mode
   if (enable_mock_mode_) {
@@ -1789,7 +1789,7 @@ hardware_interface::CallbackReturn STSHardwareInterface::on_shutdown(
 }
 
 /** @brief Handle error state - emergency stop all motors */
-hardware_interface::CallbackReturn STSHardwareInterface::on_error(
+hardware_interface::CallbackReturn FeetechHardwareInterface::on_error(
   const rclcpp_lifecycle::State & /*previous_state*/)
 {
   RCLCPP_ERROR(logger_, "Error state detected, attempting emergency stop...");
@@ -1826,7 +1826,7 @@ hardware_interface::CallbackReturn STSHardwareInterface::on_error(
 }
 
 /** @brief Execute a queued one-key calibration request inside write() */
-void STSHardwareInterface::process_pending_one_key_calibration()
+void FeetechHardwareInterface::process_pending_one_key_calibration()
 {
   if (!calibration_queued_.load(std::memory_order_acquire)) {
     return;  // Nothing queued: skip the mutex (write() runs this every control cycle)
@@ -1918,7 +1918,7 @@ void STSHardwareInterface::process_pending_one_key_calibration()
 }
 
 /** @brief Mock-mode calibration: set simulated position to the encoder midpoint */
-void STSHardwareInterface::process_pending_one_key_calibration_mock()
+void FeetechHardwareInterface::process_pending_one_key_calibration_mock()
 {
   if (!calibration_queued_.load(std::memory_order_acquire)) {
     return;  // Nothing queued: skip the mutex (write() runs this every control cycle)
@@ -1955,7 +1955,7 @@ void STSHardwareInterface::process_pending_one_key_calibration_mock()
 }
 
 /** @brief Parse a boolean hardware parameter with default value */
-bool STSHardwareInterface::parse_bool_param(const std::string& key, bool default_value) const
+bool FeetechHardwareInterface::parse_bool_param(const std::string& key, bool default_value) const
 {
   auto it = info_.hardware_parameters.find(key);
   if (it == info_.hardware_parameters.end()) return default_value;
@@ -1963,7 +1963,7 @@ bool STSHardwareInterface::parse_bool_param(const std::string& key, bool default
 }
 
 /** @brief Check a write SDK return code; logs, tracks recovery, returns error on failure */
-Result STSHardwareInterface::check_write(int result, size_t idx, const char* operation)
+Result FeetechHardwareInterface::check_write(int result, size_t idx, const char* operation)
 {
   if (result != 1) {
     consecutive_write_errors_++;
@@ -1994,7 +1994,7 @@ Result STSHardwareInterface::check_write(int result, size_t idx, const char* ope
 }
 
 /** @brief Stop a motor based on its operating mode */
-int STSHardwareInterface::stop_motor(size_t idx, int acceleration)
+int FeetechHardwareInterface::stop_motor(size_t idx, int acceleration)
 {
   const int id = joints_[idx].motor_id;
   // Never command a read-only HLS joint: a goal write turns its torque on.
@@ -2020,7 +2020,7 @@ int STSHardwareInterface::stop_motor(size_t idx, int acceleration)
   }
 }
 
-int STSHardwareInterface::hls_current_units(size_t idx) const
+int FeetechHardwareInterface::hls_current_units(size_t idx) const
 {
   const double limit = cmd_val(CMD_CURRENT_LIMIT, idx);
   if (std::isnan(limit)) {
@@ -2029,7 +2029,7 @@ int STSHardwareInterface::hls_current_units(size_t idx) const
   return std::min(hls::amps_to_units(limit), joints_[idx].current_limit_units);
 }
 
-int STSHardwareInterface::position_command_to_raw(size_t idx, double position_rad) const
+int FeetechHardwareInterface::position_command_to_raw(size_t idx, double position_rad) const
 {
   const auto & joint = joints_[idx];
   if (!joint.multi_turn) {
@@ -2040,7 +2040,7 @@ int STSHardwareInterface::position_command_to_raw(size_t idx, double position_ra
     -static_cast<double>(hls::MAX_MULTI_TURN_STEPS), static_cast<double>(hls::MAX_MULTI_TURN_STEPS)));
 }
 
-int STSHardwareInterface::write_position(size_t idx, int raw_position, int speed_steps, int acceleration)
+int FeetechHardwareInterface::write_position(size_t idx, int raw_position, int speed_steps, int acceleration)
 {
   const auto & joint = joints_[idx];
   if (!joint.is_hls) {
@@ -2052,7 +2052,7 @@ int STSHardwareInterface::write_position(size_t idx, int raw_position, int speed
   return servo_->genWrite(joint.motor_id, hls::REG_ACC, block, sizeof(block));
 }
 
-int STSHardwareInterface::write_velocity(size_t idx, int velocity_steps, int acceleration)
+int FeetechHardwareInterface::write_velocity(size_t idx, int velocity_steps, int acceleration)
 {
   const auto & joint = joints_[idx];
   if (!joint.is_hls) {
@@ -2063,7 +2063,7 @@ int STSHardwareInterface::write_velocity(size_t idx, int velocity_steps, int acc
   return servo_->genWrite(joint.motor_id, hls::REG_ACC, block, sizeof(block));
 }
 
-void STSHardwareInterface::queue_hls_goal(size_t idx, int acceleration, int position, int speed_units)
+void FeetechHardwareInterface::queue_hls_goal(size_t idx, int acceleration, int position, int speed_units)
 {
   hls_sync_ids_.push_back(static_cast<u8>(joints_[idx].motor_id));
   hls_sync_data_.resize(hls_sync_data_.size() + hls::GOAL_BLOCK_LEN);
@@ -2071,7 +2071,7 @@ void STSHardwareInterface::queue_hls_goal(size_t idx, int acceleration, int posi
     acceleration, position, hls_current_units(idx), speed_units);
 }
 
-void STSHardwareInterface::send_hls_goals()
+void FeetechHardwareInterface::send_hls_goals()
 {
   if (hls_sync_ids_.empty()) return;
   servo_->syncWrite(hls_sync_ids_.data(), static_cast<u8>(hls_sync_ids_.size()),
@@ -2080,7 +2080,7 @@ void STSHardwareInterface::send_hls_goals()
   hls_sync_data_.clear();
 }
 
-std::optional<std::string> STSHardwareInterface::init_hls_motor(size_t idx)
+std::optional<std::string> FeetechHardwareInterface::init_hls_motor(size_t idx)
 {
   const auto & joint = joints_[idx];
   const int id = joint.motor_id;
@@ -2118,14 +2118,14 @@ std::optional<std::string> STSHardwareInterface::init_hls_motor(size_t idx)
   return check(servo_->EnableTorque(id, 1), "EnableTorque");
 }
 
-std::string STSHardwareInterface::fault_text(size_t idx, int error_byte) const
+std::string FeetechHardwareInterface::fault_text(size_t idx, int error_byte) const
 {
   const auto byte = static_cast<uint8_t>(error_byte);
   return joints_[idx].is_hls ? hls::decode_servo_error(byte) : conversions::decode_servo_error(byte);
 }
 
 /** @brief Seed servo position commands from the motors' real positions (hold on activate) */
-bool STSHardwareInterface::seed_servo_commands_from_feedback()
+bool FeetechHardwareInterface::seed_servo_commands_from_feedback()
 {
   for (size_t idx : servo_motor_indices_) {
     if (joints_[idx].readonly) {
@@ -2162,7 +2162,7 @@ bool STSHardwareInterface::seed_servo_commands_from_feedback()
 }
 
 /** @brief Attempt to recover from communication errors by pinging motors */
-bool STSHardwareInterface::attempt_error_recovery()
+bool FeetechHardwareInterface::attempt_error_recovery()
 {
   RCLCPP_WARN(logger_, "Attempting error recovery - reinitializing serial connection to %s", serial_port_.c_str());
 
@@ -2222,7 +2222,7 @@ bool STSHardwareInterface::attempt_error_recovery()
 }
 
 /** @brief Emergency stop service callback */
-void STSHardwareInterface::emergency_stop_callback(
+void FeetechHardwareInterface::emergency_stop_callback(
   const std_srvs::srv::SetBool::Request::SharedPtr req,
   std_srvs::srv::SetBool::Response::SharedPtr res)
 {
@@ -2239,16 +2239,16 @@ void STSHardwareInterface::emergency_stop_callback(
 }
 
 /** @brief Queue one-key calibration requests for safe execution in write() */
-void STSHardwareInterface::one_key_calibration_callback(
-  const sts_hardware_interface::srv::OneKeyCalibration::Request::SharedPtr req,
-  sts_hardware_interface::srv::OneKeyCalibration::Response::SharedPtr res)
+void FeetechHardwareInterface::one_key_calibration_callback(
+  const feetech_hardware_interface::srv::OneKeyCalibration::Request::SharedPtr req,
+  feetech_hardware_interface::srv::OneKeyCalibration::Response::SharedPtr res)
 {
   PendingCalibrationRequest pending;
 
   if (req->motor_ids.empty()) {
     // Calibration is a hardware-maintenance utility, independent of operating_mode:
     // CalibrationOfs recenters any STS servo's raw encoder regardless of how
-    // sts_hardware_interface is using it. Empty motor_ids means "all joints".
+    // feetech_hardware_interface is using it. Empty motor_ids means "all joints".
     for (size_t idx = 0; idx < joints_.size(); ++idx) {
       pending.motor_indices.push_back(idx);
     }
@@ -2302,9 +2302,9 @@ void STSHardwareInterface::one_key_calibration_callback(
     : "Calibration request accepted; torque state will be preserved and verification is always enabled.";
 }
 
-}  // namespace sts_hardware_interface
+}  // namespace feetech_hardware_interface
 
 #include "pluginlib/class_list_macros.hpp"
 PLUGINLIB_EXPORT_CLASS(
-  sts_hardware_interface::STSHardwareInterface,
+  feetech_hardware_interface::FeetechHardwareInterface,
   hardware_interface::SystemInterface)

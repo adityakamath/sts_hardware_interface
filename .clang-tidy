@@ -1,5 +1,5 @@
 ---
-# clang-tidy configuration for sts_hardware_interface
+# clang-tidy configuration for feetech_hardware_interface
 # ROS 2 and C++17 compatible checks
 
 Checks: >

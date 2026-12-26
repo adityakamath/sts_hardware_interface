@@ -1,10 +1,10 @@
 <?xml version="1.0"?>
 <package format="3">
-  <name>sts_hardware_interface</name>
+  <name>feetech_hardware_interface</name>
   <version>0.3.0</version>
   <description>
-    ros2_control hardware interface for Feetech STS series servo motors.
-    Supports multiple operating modes (position, velocity, PWM), multi-motor coordination
+    ros2_control hardware interface for Feetech STS and HLS series servo motors.
+    Supports multiple operating modes (position, velocity, PWM, and constant current on HLS), multi-motor coordination
     with SyncWrite, emergency stop, hardware limits, automatic error recovery, and mock mode
     for simulation. Compatible with ROS 2 Humble and later.
   </description>
@@ -14,9 +14,9 @@
 
   <license>Apache-2.0</license>
 
-  <url type="website">https://github.com/adityakamath/sts_hardware_interface</url>
-  <url type="repository">https://github.com/adityakamath/sts_hardware_interface</url>
-  <url type="bugtracker">https://github.com/adityakamath/sts_hardware_interface/issues</url>
+  <url type="website">https://github.com/adityakamath/feetech_hardware_interface</url>
+  <url type="repository">https://github.com/adityakamath/feetech_hardware_interface</url>
+  <url type="bugtracker">https://github.com/adityakamath/feetech_hardware_interface/issues</url>
 
   <buildtool_depend>ament_cmake</buildtool_depend>
   <buildtool_depend>rosidl_default_generators</buildtool_depend>
@@ -62,6 +62,6 @@
 
   <export>
     <build_type>ament_cmake</build_type>
-    <hardware_interface plugin="${prefix}/sts_hardware_interface.xml"/>
+    <hardware_interface plugin="${prefix}/feetech_hardware_interface.xml"/>
   </export>
 </package>

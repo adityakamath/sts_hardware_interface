@@ -7,10 +7,10 @@
 #include <cstdint>
 #include <vector>
 
-#include "sts_hardware_interface/crash_torque_off.hpp"
+#include "feetech_hardware_interface/crash_torque_off.hpp"
 
-using sts_hardware_interface::CrashTorqueOff;
-using sts_hardware_interface::torque_off_packet;
+using feetech_hardware_interface::CrashTorqueOff;
+using feetech_hardware_interface::torque_off_packet;
 
 TEST(CrashTorqueOff, PacketIsTheFrameTheSdkSendsForTorqueOff) {
   // SDK writeBuf: FF FF id len(4) INST_WRITE(3) addr(40) data(0) ~(id + 4 + 3 + 40 + 0)

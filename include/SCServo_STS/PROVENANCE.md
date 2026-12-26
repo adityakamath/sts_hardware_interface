@@ -2,9 +2,9 @@
 
 This directory is a trimmed vendored copy (STS/SMS and HLS) of
 [adityakamath/SCServo_Linux](https://github.com/adityakamath/SCServo_Linux),
-embedded directly in `sts_hardware_interface` (not a git submodule). It
+embedded directly in `feetech_hardware_interface` (not a git submodule). It
 exists purely to build the `SCServo` static library that
-`sts_hardware_interface` links against for Feetech STS- and HLS-series servo control. This SDK also supports SMS-series servos, which are protocol-identical to STS-series, so the `SMS_STS` class is used for both families. However SMS-series servos haven't been tested in this project.
+`feetech_hardware_interface` links against for Feetech STS- and HLS-series servo control. This SDK also supports SMS-series servos, which are protocol-identical to STS-series, so the `SMS_STS` class is used for both families. However SMS-series servos haven't been tested in this project.
 
 For the full multi-protocol SDK (SCSCL and SCS0009 support as well),
 documentation, and example programs, see the upstream repository:
@@ -17,7 +17,7 @@ documentation, and example programs, see the upstream repository:
 ### 1. Not a git submodule
 
 Vendored as plain source files instead of a git submodule, so
-`sts_hardware_interface` builds without needing `git submodule update --init`.
+`feetech_hardware_interface` builds without needing `git submodule update --init`.
 
 ### 2. Non-STS servo families removed
 
@@ -47,8 +47,8 @@ class to `STS`, but since there's no actual SMS/STS code split to trim, that
 rename was reverted: the class, file names (`SMS_STS.h`/`SMS_STS.cpp`), include
 guard, and all `SMS_STS_*` register macros match upstream exactly, unmodified.
 
-`sts_hardware_interface`'s own hardware interface code
-(`sts_hardware_interface.hpp`/`.cpp`) uses this class as-is: `#include
+`feetech_hardware_interface`'s own hardware interface code
+(`feetech_hardware_interface.hpp`/`.cpp`) uses this class as-is: `#include
 <scservo/SMS_STS.h>`, `std::shared_ptr<SMS_STS>`, and `SMS_STS_*` register
 constants.
 
@@ -62,7 +62,7 @@ upstream repo for example programs.
 ### 5. Repo-level tooling removed
 
 These belong to the upstream repo's own CI/dev workflow, not to
-`sts_hardware_interface` (which has its own equivalents at the package root):
+`feetech_hardware_interface` (which has its own equivalents at the package root):
 
 - `.clang-format`, `.clang-tidy`, `.pre-commit-config.yaml`, `.gitignore`
 - `.github/` (CI workflows)
@@ -70,7 +70,7 @@ These belong to the upstream repo's own CI/dev workflow, not to
   `CMakeLists.txt` (`SCServoConfig.cmake.in`, `install(EXPORT ...)`, etc.) —
   unused here since this is built via `add_subdirectory()`, never
   `find_package(SCServo)`
-- `LICENSE` — see `sts_hardware_interface`'s own license instead
+- `LICENSE` — see `feetech_hardware_interface`'s own license instead
 - `docs/` and `README.md` — see the upstream links at the top of this file
 
 ### 6. Build artifact cleanup
@@ -99,7 +99,7 @@ and `HLSCL` were added (2026-12).
 ## STS-only helper additions
 
 `SMS_STS.h` and `SMS_STS.cpp` now include explicit EEPROM helper pairs for the
-STS-series tuning registers used by `sts_hardware_interface`:
+STS-series tuning registers used by `feetech_hardware_interface`:
 
 - `WritePCoef` / `ReadPCoef`
 - `WriteDCoef` / `ReadDCoef`

@@ -1,14 +1,14 @@
 // Copyright 2026 Aditya Kamath
 // Licensed under the Apache License, Version 2.0
 
-#ifndef STS_HARDWARE_INTERFACE__ESTOP_HOLD_HPP_
-#define STS_HARDWARE_INTERFACE__ESTOP_HOLD_HPP_
+#ifndef FEETECH_HARDWARE_INTERFACE__ESTOP_HOLD_HPP_
+#define FEETECH_HARDWARE_INTERFACE__ESTOP_HOLD_HPP_
 
 #include <cmath>
 #include <cstddef>
 #include <vector>
 
-namespace sts_hardware_interface
+namespace feetech_hardware_interface
 {
 
 /// After an e-stop release, hold each joint at its present position until the controller's
@@ -50,6 +50,6 @@ private:
   std::vector<bool> holding_;
 };
 
-}  // namespace sts_hardware_interface
+}  // namespace feetech_hardware_interface
 
-#endif  // STS_HARDWARE_INTERFACE__ESTOP_HOLD_HPP_
+#endif  // FEETECH_HARDWARE_INTERFACE__ESTOP_HOLD_HPP_

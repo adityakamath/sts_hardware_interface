@@ -2,7 +2,7 @@
 r"""
 Launch file for single STS motor in PWM (Mode 2 / open-loop effort) mode.
 
-This launch file demonstrates Mode 2 usage of the STS Hardware Interface with a
+This launch file demonstrates Mode 2 usage of the Feetech driver with a
 single motor configured in PWM (open-loop effort) mode.  It sets up the complete
 ros2_control stack including:
 - Robot state publisher for TF transforms
@@ -39,9 +39,9 @@ On deactivate (Ctrl-C) both velocity and effort should reset to 0.0.
 
 Example usage
 -------------
-    ros2 launch sts_hardware_interface single_motor_pwm.launch.py serial_port:=/dev/ttyACM0
-    ros2 launch sts_hardware_interface single_motor_pwm.launch.py use_mock:=true
-    ros2 launch sts_hardware_interface single_motor_pwm.launch.py use_mock:=true max_effort:=0.5
+    ros2 launch feetech_hardware_interface single_motor_pwm.launch.py serial_port:=/dev/ttyACM0
+    ros2 launch feetech_hardware_interface single_motor_pwm.launch.py use_mock:=true
+   ros2 launch feetech_hardware_interface single_motor_pwm.launch.py use_mock:=true max_effort:=0.5
 """
 
 import os
@@ -122,7 +122,7 @@ def generate_launch_description():
             PathJoinSubstitution([FindExecutable(name='xacro')]),
             ' ',
             PathJoinSubstitution(
-                [FindPackageShare('sts_hardware_interface'), 'config',
+                [FindPackageShare('feetech_hardware_interface'), 'config',
                  'single_motor_pwm.urdf.xacro']
             ),
             ' ',
@@ -155,7 +155,7 @@ def generate_launch_description():
     lyrical_or_newer = os.environ.get('ROS_DISTRO') in ('lyrical', 'rolling')
     yaml_suffix = '_lyrical' if lyrical_or_newer else ''
     controller_config = PathJoinSubstitution(
-        [FindPackageShare('sts_hardware_interface'), 'config',
+        [FindPackageShare('feetech_hardware_interface'), 'config',
          f'single_motor_pwm_controllers{yaml_suffix}.yaml']
     )
     spawner_params = ['--param-file', controller_config] if lyrical_or_newer else []

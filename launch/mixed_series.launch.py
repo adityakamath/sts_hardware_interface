@@ -6,8 +6,8 @@ WARNING: position mode stores the joint limits in each servo's EEPROM angle limi
 sts_min/sts_max and hls_min/hls_max to the real range of your mechanism.
 
 Example usage:
-    ros2 launch sts_hardware_interface mixed_series.launch.py sts_id:=3 hls_id:=1
-    ros2 launch sts_hardware_interface mixed_series.launch.py use_mock:=true
+    ros2 launch feetech_hardware_interface mixed_series.launch.py sts_id:=3 hls_id:=1
+    ros2 launch feetech_hardware_interface mixed_series.launch.py use_mock:=true
 """
 
 import os
@@ -39,7 +39,7 @@ def launch_setup(context):
     command = [
         PathJoinSubstitution([FindExecutable(name='xacro')]), ' ',
         PathJoinSubstitution(
-            [FindPackageShare('sts_hardware_interface'), 'config', 'mixed_series.urdf.xacro']
+            [FindPackageShare('feetech_hardware_interface'), 'config', 'mixed_series.urdf.xacro']
         ),
     ]
     for name, _, _ in ARGUMENTS:
@@ -53,7 +53,7 @@ def launch_setup(context):
     lyrical_or_newer = os.environ.get('ROS_DISTRO') in ('lyrical', 'rolling')
     yaml_suffix = '_lyrical' if lyrical_or_newer else ''
     controller_config = PathJoinSubstitution(
-        [FindPackageShare('sts_hardware_interface'), 'config',
+        [FindPackageShare('feetech_hardware_interface'), 'config',
          f'mixed_series_controllers{yaml_suffix}.yaml']
     )
     spawner_params = ['--param-file', controller_config] if lyrical_or_newer else []

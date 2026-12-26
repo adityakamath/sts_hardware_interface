@@ -2,7 +2,7 @@
 """
 Launch file for single STS motor in position mode.
 
-This launch file demonstrates basic usage of the STS Hardware Interface with a single motor
+This launch file demonstrates basic usage of the Feetech driver with a single motor
 configured in position (servo) mode. It sets up the complete ros2_control stack including:
 - Robot state publisher for TF transforms
 - Controller manager for hardware interface lifecycle
@@ -13,8 +13,8 @@ The launch file accepts command-line arguments for hardware configuration and su
 both real hardware and mock/simulation mode for testing without motors.
 
 Example usage:
-    ros2 launch sts_hardware_interface single_motor_position.launch.py serial_port:=/dev/ttyACM0
-    ros2 launch sts_hardware_interface single_motor_position.launch.py use_mock:=true
+   ros2 launch feetech_hardware_interface single_motor_position.launch.py serial_port:=/dev/ttyACM0
+    ros2 launch feetech_hardware_interface single_motor_position.launch.py use_mock:=true
 """
 
 import os
@@ -84,7 +84,7 @@ def generate_launch_description():
             PathJoinSubstitution([FindExecutable(name='xacro')]),
             ' ',
             PathJoinSubstitution(
-                [FindPackageShare('sts_hardware_interface'), 'config',
+                [FindPackageShare('feetech_hardware_interface'), 'config',
                  'single_motor_position.urdf.xacro']
             ),
             ' ',
@@ -115,7 +115,7 @@ def generate_launch_description():
     lyrical_or_newer = os.environ.get('ROS_DISTRO') in ('lyrical', 'rolling')
     yaml_suffix = '_lyrical' if lyrical_or_newer else ''
     controller_config = PathJoinSubstitution(
-        [FindPackageShare('sts_hardware_interface'), 'config',
+        [FindPackageShare('feetech_hardware_interface'), 'config',
          f'single_motor_position_controllers{yaml_suffix}.yaml']
     )
     spawner_params = ['--param-file', controller_config] if lyrical_or_newer else []

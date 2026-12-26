@@ -3,11 +3,11 @@ layout: page
 title: System Design
 ---
 
-System design and implementation guide for the Feetech SMS_STS servo motor hardware interface.
+System design and implementation guide for the Feetech STS and HLS series servo motor hardware interface.
 
 ## Overview
 
-The STS Hardware Interface is a `ros2_control` SystemInterface plugin that connects ROS 2 controllers to Feetech STS series servo motors. Designed and tested with STS3215 motors, it supports all STS series motors (STS3032, STS3235, etc.) through configurable motor-specific parameters. It provides position, velocity, and effort control modes with full state feedback, safety features, and hardware-free simulation.
+The Feetech Hardware Interface is a `ros2_control` SystemInterface plugin that connects ROS 2 controllers to Feetech STS and HLS series servo motors, alone or mixed on one bus. Tested with STS3215 and HLS3950M motors, it supports other models of both series (STS3032, STS3235, etc.) through configurable motor-specific parameters. It provides position, velocity, and effort control modes with full state feedback, safety features, and hardware-free simulation. HLS adds a constant-current mode; see [HLS series](#hls-series).
 
 **Key Features:**
 
@@ -25,29 +25,50 @@ The STS Hardware Interface is a `ros2_control` SystemInterface plugin that conne
 
 ## System Architecture
 
-<div align="center">
-  <img src="assets/img/system_architecture.svg" alt="System Architecture" width="600"/>
-</div>
+```mermaid
+flowchart TB
+    C["ros2_control controllers<br/>position, velocity, effort"]
+    W["FeetechHardwareInterface::write()"]
+    SDK["SMS_STS SDK object<br/>same serial frames,<br/>register meanings differ by series"]
+    R["FeetechHardwareInterface::read()"]
+    BUS["half-duplex serial bus<br/>STS and HLS servos"]
+    B["joint_state_broadcaster<br/>state_interfaces_broadcaster"]
+    D["motor_diagnostics_node"]
+    C -- "commands" --> W
+    W --> SDK
+    SDK -- "writes, SyncRead request" --> BUS
+    BUS -- "SyncRead replies" --> R
+    R -- "7 state interfaces" --> B
+    B --> D
+    D --> DG["/diagnostics"]
+```
 
 **Architecture Layers:**
 1. **ROS 2 Controllers** - Standard ros2_control controllers (JointTrajectoryController, VelocityController, EffortController)
-2. **Hardware Interface** - SystemInterface plugin bridging controllers to motor protocol
+2. **Hardware Interface** - SystemInterface plugin bridging controllers to motor protocol; also serves `emergency_stop` and `one_key_calibration`
 3. **Communication Layer** - SCServo protocol over RS485/TTL serial (half-duplex daisy-chain)
-4. **Physical Motors** - Feetech STS series servo motors with unique IDs (1-253)
+4. **Physical Motors** - Feetech STS and HLS series servo motors with unique IDs (1-253)
 5. **Diagnostics Node** - Monitors joint state and publishes aggregated diagnostics to `/diagnostics`
 
 ---
 
 ## Lifecycle State Machine
 
-<div align="center">
-  <img src="assets/img/lifecycle.svg" alt="Lifecycle State Machine" width="700"/>
-</div>
+```mermaid
+flowchart TB
+    S((" ")) -- on_init --> U(["Unconfigured"])
+    U -- on_configure --> I(["Inactive"])
+    I -- on_activate --> A(["Active"])
+    A -- on_deactivate --> I
+    I -- on_cleanup --> U
+```
+
+`read()` and `write()` run only in **Active**. `on_shutdown` goes from any of the three states to **Finalized**.
 
 **Key transitions:**
 - **on_init()** → parses URDF params; detects read-only joints (no `<command_interface>` entries → `torque=0`, excluded from all write loops); builds servo/velocity/PWM mode index groups
 - **on_configure()** → creates `/emergency_stop` service (even in mock mode); opens serial port; pings all motors and logs each motor's model number and firmware version (read-only); writes optional EEPROM params (PID coefficients, `protection_current`, `overload_torque`, `return_delay`, `deadband`, `internal_*` registers) per joint; writes each Mode 0 joint's `min_position`/`max_position` into the servo's angle-limit registers when they differ (see [Servo angle limits](#configuration-parameters))
-- **on_configure()** → creates `/one_key_calibration` (`sts_hardware_interface/srv/OneKeyCalibration`) unconditionally — calibration is mode-agnostic
+- **on_configure()** → creates `/one_key_calibration` (`feetech_hardware_interface/srv/OneKeyCalibration`) unconditionally — calibration is mode-agnostic
 - **on_activate()** → `InitMotor(motor_id, mode, torque)` per joint — commanded joints: `torque=1`; read-only joints: `torque=0`. With `hold_position_on_activate=true`, each commanded position-mode joint's `position` command is then seeded from the motor's real position (retried per motor; activation fails if a position cannot be read) so the servo holds still instead of moving to the initial 0.0 command
 - **Active cycle** → `read()` sends one SyncRead request for every motor's feedback block, then collects each motor's reply (7 state interfaces); the whole read is time-boxed by `read_cycle_budget_ms`, and a motor that is skipped keeps its last state; `write()` uses SyncWrite per mode group when `use_sync_write=true` and >1 joint/group, else individual writes; read-only joints excluded from all write groups
 - **on_deactivate()** → `stop_motor()` per joint (individual writes), `EnableTorque(0)` all joints; returns to INACTIVE — may call `on_activate()` again or `on_cleanup()` to close serial
@@ -57,13 +78,29 @@ The STS Hardware Interface is a `ros2_control` SystemInterface plugin that conne
 
 ## Operating Modes
 
-Each motor can be configured independently in one of three modes:
+Each motor is configured independently: STS has three modes, HLS has four. `motor_series` and `operating_mode` together select the command interfaces:
+
+```mermaid
+flowchart LR
+    J["joint"] --> S{"motor_series"}
+    S -- sts --> A{"operating_mode"}
+    S -- hls --> B{"operating_mode"}
+    A -- 0 --> A0["position<br/>+ velocity, acceleration"]
+    A -- 1 --> A1["velocity<br/>+ acceleration"]
+    A -- 2 --> A2["effort = PWM duty"]
+    B -- 0 --> B0["position<br/>+ velocity, acceleration, current_limit"]
+    B -- 1 --> B1["velocity, acceleration<br/>+ current_limit"]
+    B -- 2 --> B2["effort = constant current"]
+    B -- 3 --> B3["effort = PWM duty"]
+```
 
 | Mode | Use Case | Command Interfaces | Position Limits | Velocity Semantics |
 | --- | --- | --- | --- | --- |
 | **0: Position** | Arm joints, precise positioning | position, velocity†(optional), acceleration†(optional) | 0 to 2π radians (configurable) | Maximum speed during position move |
 | **1: Velocity** | Wheels, continuous rotation | velocity, acceleration†(optional) | Unlimited | Target velocity for continuous rotation |
-| **2: PWM/Effort** | Force control, grippers, open-loop | effort (-1.0 to +1.0) | N/A | N/A (open-loop, no feedback control) |
+| **2: PWM/Effort** (STS) | Force control, grippers, open-loop | effort (-1.0 to +1.0) | N/A | N/A (open-loop, no feedback control) |
+| **2: Constant current** (HLS) | Torque control, grippers | effort (fraction of `current_limit`) | N/A | N/A (optional `max_velocity` guard) |
+| **3: PWM** (HLS) | Open-loop | effort (-1.0 to +1.0) | N/A | N/A |
 
 † Optional interfaces
 
@@ -73,11 +110,34 @@ Each motor can be configured independently in one of three modes:
   - **Mode 0 (Position)**: Sets the maximum speed when moving to the commanded position
   - **Mode 1 (Velocity)**: Sets the target continuous rotation speed
 
-- **Mode 2 (PWM/Effort)**: This is open-loop control with NO velocity or acceleration parameters. It directly controls motor power via PWM duty cycle, bypassing all position and velocity feedback loops.
+- **Mode 2 (PWM/Effort) on STS**: This is open-loop control with NO velocity or acceleration parameters. It directly controls motor power via PWM duty cycle, bypassing all position and velocity feedback loops.
 
 ### HLS series
 
-The driver holds one SDK object for both series: HLS uses the same packets and the same feedback block (registers 56-70). The differences are in [`hls_conversions.hpp`](../include/sts_hardware_interface/hls_conversions.hpp), a header of pure functions with its own unit tests.
+At configure time the driver reads each servo's model number and refuses a wrong `motor_series`, because a wrong series runs the motor at the wrong speed:
+
+```mermaid
+flowchart TD
+    A["ping motor"] --> B{"model number read?"}
+    B -- yes --> C{"HLS model (major 10)<br/>matches motor_series?"}
+    C -- yes --> D["continue: write EEPROM settings"]
+    C -- no --> E["configure fails"]
+    B -- no --> F{"motor_series = hls?"}
+    F -- yes --> E
+    F -- no --> G["warn and continue"]
+```
+
+The driver holds one SDK object for both series. STS and HLS use the same serial frame (header, ID, length, instruction, parameters, checksum) and byte order, and keep the feedback block at the same addresses (56-70). **Their register maps are not the same.** Several addresses match but mean different things:
+
+| Register | STS | HLS |
+|---|---|---|
+| 33, mode 2 | PWM | constant current |
+| 33, mode 3 | stepper (not used) | PWM |
+| 44-45 | goal time; PWM output in mode 2 | current limit (modes 0, 1) or output (modes 2, 3) |
+| 46-47, goal speed | steps/s; 0 = maximum in position mode | units of 50 steps/s; 0 = stop |
+| 36, 80-86 | overload torque and tuning registers | not used by the driver |
+
+So the driver never treats an HLS servo as STS: it checks the model number against `motor_series` and converts values per series. The HLS register numbers and conversions are in [`hls_conversions.hpp`](../include/feetech_hardware_interface/hls_conversions.hpp), a header of pure functions with its own unit tests.
 
 - **Writes:** an HLS goal is one 7-byte block at register 41 (acceleration, position, current limit, speed). A mixed group sends one SyncWrite per series.
 - **Speed 0** means stop on HLS and "maximum" on STS, so a position move without a velocity command is sent the joint's maximum.
@@ -89,10 +149,10 @@ The driver holds one SDK object for both series: HLS uses the same packets and t
 
 ### One-Key Midpoint Calibration Service
 
-The hardware interface provides a custom one-key midpoint calibration service. `CalibrationOfs` is a protocol-level servo command — it recenters a motor's raw encoder to step 2048 regardless of how `sts_hardware_interface` is using that motor, so the service itself is not tied to operating mode. It is only relevant for Mode 0 (position) joints, since only position control uses the midpoint:
+The hardware interface provides a custom one-key midpoint calibration service. `CalibrationOfs` is a protocol-level servo command — it recenters a motor's raw encoder to step 2048 regardless of how `feetech_hardware_interface` is using that motor, so the service itself is not tied to operating mode. It is only relevant for Mode 0 (position) joints, since only position control uses the midpoint:
 
 - Service: `/one_key_calibration`
-- Type: `sts_hardware_interface/srv/OneKeyCalibration`
+- Type: `feetech_hardware_interface/srv/OneKeyCalibration`
 - Request: `motor_ids` (`uint16[]`)
 
 Behavior:
@@ -116,7 +176,7 @@ flowchart TD
     G -- no --> I["log warning"]
     H --> J{"torque was enabled,<br/>joint commanded, no e-stop?"}
     I --> J
-    J -- yes --> K["re-enable torque"]
+    J -- yes --> K["re-enable torque, hold the new position<br/>until the command is within 0.035 rad"]
     J -- no --> L["leave torque off"]
 ```
 
@@ -265,7 +325,7 @@ Configure these at the `<hardware>` level in your URDF:
 | `reset_states_on_activate` | bool | true | true/false | Reset position/velocity states to zero on activation for clean odometry |
 | `hold_position_on_activate` | bool | false | true/false | Seed each commanded position-mode joint's `position` command from the motor's real position on activation, so the servo holds still instead of moving to the initial 0.0 command until a controller writes its own. Independent of `reset_states_on_activate`. On real hardware, activation fails if a motor's position cannot be read (retried using `configure_ping_retry_attempts`/`configure_ping_retry_delay_ms`). |
 
-**Protocol Constants (hardcoded, same for all STS motors):**
+**Protocol Constants (hardcoded, same for STS and HLS motors):**
 
 - `max_acceleration`: 254 (protocol limit for acceleration byte)
 - `max_position`: 4095 (12-bit encoder, 0-4095 steps)
@@ -306,7 +366,7 @@ Configure these per `<joint>` in your URDF:
 
 - All listed parameters are optional. Omitting a parameter leaves the servo's existing EEPROM value unchanged — there is no software default that gets written.
 - Each EEPROM write requires an unlock/lock cycle (`unLockEeprom` → write → `LockEeprom`). All of a motor's settings are written in a single pass in `on_configure()`, once per motor that has any of them set, in the order P, D, I, `protection_current`, `overload_torque`, `return_delay`, `deadband`, then the `internal_*` registers.
-- PID coefficients are filtered by mode at `on_init()` time: `d_coefficient` and `deadband` are only stored for Mode 0 joints, and no PID coefficients are stored for Mode 2 joints (these are ignored with a warning), so `on_configure()` does not need mode checks. The parameter names, ranges and applicable modes are defined once, in `eeprom_specs()` in `sts_hardware_interface.cpp`.
+- PID coefficients are filtered by mode at `on_init()` time: `d_coefficient` and `deadband` are only stored for Mode 0 joints, and no PID coefficients are stored for Mode 2 joints (these are ignored with a warning), so `on_configure()` does not need mode checks. The parameter names, ranges and applicable modes are defined once, in `eeprom_specs()` in `feetech_hardware_interface.cpp`.
 - `protection_current` uses `writeWord` (two bytes at addrs 28/29 atomically); all other EEPROM params use `writeByte`.
 
 ---
@@ -315,7 +375,7 @@ Configure these per `<joint>` in your URDF:
 
 ### Serial Bus Configuration
 
-- **Protocol:** Feetech STS/SCServo packet format
+- **Protocol:** Feetech STS/SCServo packet format (HLS uses the same)
 - **Bus type:** Half-duplex RS485 or TTL serial
 - **Topology:** Daisy-chain (all motors on one bus)
 - **Motor addressing:** Unique IDs from 1-253 (up to 253 motors per bus)
@@ -388,19 +448,17 @@ ros2 topic echo /emergency_stop/_service_event
 ```
 
 ```mermaid
-stateDiagram-v2
-    [*] --> Running
-    Running --> Stopped: /emergency_stop data true
-    Stopped --> Running: /emergency_stop data false
-    note right of Stopped
-        on activate (next write cycle):
-        broadcast velocity-zero to ID 254 with acceleration 254,
-        disable torque on every joint, skip all further commands
-    end note
-    note left of Running
-        on release: re-enable torque on commanded joints only.
-        If any re-enable fails, stay stopped.
-    end note
+flowchart TD
+    A["emergency_stop data: true"] --> B["any STS joint: broadcast velocity zero (ID 254)"]
+    B --> C["HLS joints in modes 1-3: clear speed / output, one by one"]
+    C --> D["torque off on every joint"]
+    D --> E["stopped: all commands skipped"]
+    E -- "data: false" --> F["position joints: goal = present position"]
+    F -- "a write fails" --> E
+    F --> G["torque on, commanded joints only"]
+    G -- "a write fails" --> E
+    G --> H["hold each joint until its command<br/>is within 0.035 rad"]
+    H --> I["running"]
 ```
 
 This is the real-hardware path; in mock mode the write cycle clears every command to zero while the stop is active (see below).
@@ -412,7 +470,7 @@ The hardware interface creates a ROS 2 node and service server during `on_config
 
 **Real hardware mode:**
 
-1. Broadcasts a velocity-zero command (`WriteSpe`) to ALL motors (ID 0xFE) with maximum deceleration (acceleration=254)
+1. If the bus has an STS joint, broadcasts a velocity-zero command (`WriteSpe`, ID 0xFE, acceleration=254). Then clears the speed or output of each HLS joint in modes 1-3
 2. **Disables torque on all motors** - motors can be freely moved by hand during emergency stop
 3. Blocks all subsequent write commands until released
 4. On release: sets each servo's goal to its present position, **re-enables torque**, then holds each joint at its present position until the controller's command is near it (see "Holding the pose after a release") and resumes normal operation
@@ -433,7 +491,7 @@ Motor torque is managed as follows:
 - **Readonly joints:** Torque is never enabled — not on activation, not after emergency stop release. `on_deactivate()` still sends `EnableTorque(id, 0)` which is a harmless no-op.
 - **Purpose:** Disabling torque makes motors freely movable by hand, enabling safe manual intervention during emergency stops or when the system is not operational
 
-**Note:** The broadcast uses a velocity-zero command, which the STS protocol applies regardless of the motor's configured operating mode. The error handler (`on_error`) uses per-motor mode-specific stop commands instead.
+**Note:** The broadcast uses a velocity-zero command, which an STS servo applies regardless of the motor's configured operating mode. The error handler (`on_error`) uses per-motor mode-specific stop commands instead.
 
 **Important:** Emergency stop is NOT per-joint - it affects all motors on the bus simultaneously in both real and mock modes.
 
@@ -457,7 +515,7 @@ The torque-enable register (address 40) is servo RAM, and the SDK register map h
 
 The handler calls only async-signal-safe functions. It writes the prebuilt frames `FF FF <id> 04 03 28 00 <checksum>` for every configured motor, each twice (a crash in the middle of a normal write leaves half a frame on the bus, which can swallow the first copy), drains the port with a one-second alarm as the timeout, restores the previous action and raises the signal again, so the process ends the way it would have. An action that was `SIG_IGN` is left alone (SIGHUP under `nohup`). The SDK keeps its port handle protected, so the driver reads it through a small derived class.
 
-It is tested with a pipe (`test_crash_torque_off`) and in a real `ros2_control_node` against a pseudo-terminal, and on an HLS3950M with SIGHUP, SIGSEGV and SIGABRT. Before it writes, the handler replaces the port descriptor with `/dev/null` and writes through a private copy: a handler further down the chain (`backward_ros`) keeps the process alive for seconds, and a goal write from the control loop would turn the torque on again. It does not cover SIGKILL, power loss, a USB drop or a hung driver: nothing can run then.
+It is tested with a pipe (`test_crash_torque_off`) and in a real `ros2_control_node` against a pseudo-terminal, and on an HLS3950M with SIGHUP, SIGSEGV and SIGABRT, and on STS3215 motors with SIGSEGV. Before it writes, the handler replaces the port descriptor with `/dev/null` and writes through a private copy: a handler further down the chain (`backward_ros`) keeps the process alive for seconds, and a goal write from the control loop would turn the torque on again. It does not cover SIGKILL, power loss, a USB drop or a hung driver: nothing can run then.
 
 ### Automatic Error Recovery
 
@@ -519,7 +577,7 @@ The `motor_diagnostics_node` provides real-time health monitoring for all motors
 **Usage:**
 1. Launch the diagnostics node:
   ```bash
-  ros2 launch sts_hardware_interface motor_diagnostics.launch.py
+  ros2 launch feetech_hardware_interface motor_diagnostics.launch.py
   ```
 2. View diagnostics in rqt:
   ```bash
@@ -571,11 +629,11 @@ Mock mode provides realistic command/state behavior for controller development w
 
 ## Unit Conversions
 
-The STS motors use step-based units internally. The hardware interface converts between motor units and ROS 2 standard units.
+STS and HLS motors use step-based units internally (HLS speed and current units differ, see [HLS series](#hls-series)). The hardware interface converts between motor units and ROS 2 standard units.
 
 ### REP-103 Compliance: Direction Inversion
 
-**Critical Implementation Detail:** STS motors use clockwise-positive rotation, while ROS 2 follows [REP-103](https://www.ros.org/reps/rep-0103.html) which specifies counter-clockwise positive rotation. The hardware interface automatically inverts the direction for **position** and **velocity** to ensure REP-103 compliance:
+**Critical Implementation Detail:** STS and HLS motors use clockwise-positive rotation, while ROS 2 follows [REP-103](https://www.ros.org/reps/rep-0103.html) which specifies counter-clockwise positive rotation. The hardware interface automatically inverts the direction for **position** and **velocity** to ensure REP-103 compliance:
 
 - **Position:** Motor position is inverted relative to a configurable center: `radians = (center - raw_position) × (2π / 4096)`, where `center` defaults to 4095 and is configurable per joint via `position_center_steps`
 - **Velocity:** Motor velocity sign is negated during conversion
@@ -715,7 +773,7 @@ test/
 
 **Separation of concerns:**
 
-- **C++ unit tests** (`ament_add_gtest`) are compiled and run as standalone executables, without `controller_manager`. `test_conversions.cpp` is pure logic with no ROS dependency; `test_hardware_interface.cpp` drives `STSHardwareInterface` directly in mock mode (lifecycle, services, read/write) with a small client node.
+- **C++ unit tests** (`ament_add_gtest`) are compiled and run as standalone executables, without `controller_manager`. `test_conversions.cpp` is pure logic with no ROS dependency; `test_hardware_interface.cpp` drives `FeetechHardwareInterface` directly in mock mode (lifecycle, services, read/write) with a small client node.
 - **Launch tests** (`add_launch_test`) spin up the real `controller_manager` node in mock mode and validate the live system against expected ROS 2 topic and service behavior.
 
 ---
@@ -740,7 +798,7 @@ test/
 
 ### Unit Tests: `test_hardware_interface.cpp`
 
-**52 tests** exercising the full `STSHardwareInterface` in mock mode, covering every branch of the lifecycle. Related checks share one test, for example one test per group of parameters in the table below.
+**52 tests** exercising the full `FeetechHardwareInterface` in mock mode, covering every branch of the lifecycle. Related checks share one test, for example one test per group of parameters in the table below.
 
 **Parameter validation (`on_init`):**
 
@@ -888,20 +946,20 @@ Spins up the `motor_diagnostics` and `single_motor_velocity` launch files togeth
 
 ```bash
 # Build with test targets
-colcon build --packages-select sts_hardware_interface
+colcon build --packages-select feetech_hardware_interface
 
 # Run all tests
-colcon test --packages-select sts_hardware_interface
+colcon test --packages-select feetech_hardware_interface
 
 # View results (verbose output shows individual test pass/fail)
 colcon test-result --verbose
 
 # Run only the C++ unit tests (faster, no ROS nodes)
-colcon test --packages-select sts_hardware_interface \
+colcon test --packages-select feetech_hardware_interface \
   --ctest-args -R "test_conversions|test_hardware_interface"
 
 # Run only the launch integration tests
-colcon test --packages-select sts_hardware_interface \
+colcon test --packages-select feetech_hardware_interface \
   --ctest-args -R "test_single_motor_velocity|test_single_motor_position|test_mixed_mode|test_motor_diagnostics"
 ```
 
@@ -914,9 +972,9 @@ colcon test --packages-select sts_hardware_interface \
 
 ## Additional Resources
 
-- [sts_hardware_interface README](https://github.com/adityakamath/sts_hardware_interface/blob/main/README.md)
+- [feetech_hardware_interface README](https://github.com/adityakamath/feetech_hardware_interface/blob/main/README.md)
 - [Quick Start guide](quick-start.md)
 - [ros2_control documentation](https://control.ros.org/)
 - [Feetech STS3215 documentation](https://www.feetechrc.com/2020-05-13_56655.html)
 - [Original FTServo_Linux SDK](https://github.com/ftservo/FTServo_Linux)
-- [SCServo_Linux SDK](https://github.com/adityakamath/SCServo_Linux) — `sts_hardware_interface` vendors a trimmed STS/SMS and HLS copy in `include/SCServo_STS`; see the upstream [README](https://github.com/adityakamath/SCServo_Linux/blob/main/README.md) and [docs](https://github.com/adityakamath/SCServo_Linux/tree/main/docs) for the full multi-protocol SDK
+- [SCServo_Linux SDK](https://github.com/adityakamath/SCServo_Linux) — `feetech_hardware_interface` vendors a trimmed STS/SMS and HLS copy in `include/SCServo_STS`; see the upstream [README](https://github.com/adityakamath/SCServo_Linux/blob/main/README.md) and [docs](https://github.com/adityakamath/SCServo_Linux/tree/main/docs) for the full multi-protocol SDK

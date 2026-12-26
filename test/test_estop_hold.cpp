@@ -5,9 +5,9 @@
 
 #include <limits>
 
-#include "sts_hardware_interface/estop_hold.hpp"
+#include "feetech_hardware_interface/estop_hold.hpp"
 
-using sts_hardware_interface::EstopHold;
+using feetech_hardware_interface::EstopHold;
 
 namespace
 {

@@ -2,7 +2,7 @@
 """
 Launch file for mixed-mode motor chain (wheel + arm + gripper).
 
-This launch file demonstrates advanced usage of the STS Hardware Interface with multiple
+This launch file demonstrates advanced usage of the Feetech driver with multiple
 motors operating in different control modes on the same serial bus:
 - Wheel joint in velocity (Mode 1) for continuous rotation
 - Arm joint in position/servo (Mode 0) for precise positioning
@@ -15,9 +15,9 @@ The configuration showcases:
 - Complex robot configurations: Combining different actuator types
 
 Example usage:
-    ros2 launch sts_hardware_interface mixed_mode.launch.py serial_port:=/dev/ttyACM0
-    ros2 launch sts_hardware_interface mixed_mode.launch.py use_mock:=true
-    ros2 launch sts_hardware_interface mixed_mode.launch.py use_mock:=true
+    ros2 launch feetech_hardware_interface mixed_mode.launch.py serial_port:=/dev/ttyACM0
+    ros2 launch feetech_hardware_interface mixed_mode.launch.py use_mock:=true
+    ros2 launch feetech_hardware_interface mixed_mode.launch.py use_mock:=true
 """
 
 import os
@@ -78,7 +78,7 @@ def generate_launch_description():
             PathJoinSubstitution([FindExecutable(name='xacro')]),
             ' ',
             PathJoinSubstitution(
-                [FindPackageShare('sts_hardware_interface'), 'config', 'mixed_mode.urdf.xacro']
+                [FindPackageShare('feetech_hardware_interface'), 'config', 'mixed_mode.urdf.xacro']
             ),
             ' ',
             'serial_port:=', serial_port,
@@ -106,7 +106,7 @@ def generate_launch_description():
     lyrical_or_newer = os.environ.get('ROS_DISTRO') in ('lyrical', 'rolling')
     yaml_suffix = '_lyrical' if lyrical_or_newer else ''
     controller_config = PathJoinSubstitution(
-        [FindPackageShare('sts_hardware_interface'), 'config',
+        [FindPackageShare('feetech_hardware_interface'), 'config',
          f'mixed_mode_controllers{yaml_suffix}.yaml']
     )
     spawner_params = ['--param-file', controller_config] if lyrical_or_newer else []

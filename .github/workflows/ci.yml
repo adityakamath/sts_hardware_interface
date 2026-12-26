@@ -39,7 +39,7 @@ jobs:
       - name: Create workspace
         run: |
           mkdir -p ~/ros2_ws/src
-          cp -r "$GITHUB_WORKSPACE" ~/ros2_ws/src/sts_hardware_interface
+          cp -r "$GITHUB_WORKSPACE" ~/ros2_ws/src/feetech_hardware_interface
 
       - name: Build with compile_commands.json
         shell: bash
@@ -47,7 +47,7 @@ jobs:
           source /opt/ros/${{ matrix.ros_distro }}/setup.bash
           cd ~/ros2_ws
           colcon build \
-            --packages-select sts_hardware_interface \
+            --packages-select feetech_hardware_interface \
             --cmake-args \
               -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
               -DCMAKE_BUILD_TYPE=Debug \
@@ -58,7 +58,7 @@ jobs:
         shell: bash
         run: |
           source /opt/ros/${{ matrix.ros_distro }}/setup.bash
-          cd ~/ros2_ws/src/sts_hardware_interface
+          cd ~/ros2_ws/src/feetech_hardware_interface
 
           mkdir -p clang-tidy-results
 
@@ -68,7 +68,7 @@ jobs:
           for file in $(find src include -name "*.cpp" -o -name "*.hpp"); do
             echo "Checking: $file"
             clang-tidy \
-              -p ~/ros2_ws/build/sts_hardware_interface \
+              -p ~/ros2_ws/build/feetech_hardware_interface \
               "$file" \
               > clang-tidy-results/$(basename $file).txt 2>&1 || EXIT_CODE=1
           done
@@ -87,7 +87,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: clang-tidy-results-${{ matrix.ros_distro }}
-          path: ~/ros2_ws/src/sts_hardware_interface/clang-tidy-results/
+          path: ~/ros2_ws/src/feetech_hardware_interface/clang-tidy-results/
 
       - name: Comment PR with results
         if: github.event_name == 'pull_request' && failure()
@@ -95,7 +95,7 @@ jobs:
         with:
           script: |
             const fs = require('fs');
-            const reportPath = process.env.HOME + '/ros2_ws/src/sts_hardware_interface/clang-tidy-results/full-report.txt';
+            const reportPath = process.env.HOME + '/ros2_ws/src/feetech_hardware_interface/clang-tidy-results/full-report.txt';
 
             let report = 'clang-tidy found issues:\n\n```\n';
             try {
@@ -129,7 +129,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           submodules: recursive
-          path: src/sts_hardware_interface
+          path: src/feetech_hardware_interface
 
       # Upgrade the image first: it can be older than the apt repo, and a newer rclcpp next to the
       # image's older rcl fails to link (see the lint job).
@@ -173,13 +173,13 @@ jobs:
       - name: colcon build
         run: |
           . /opt/ros/${{ matrix.ros_distro }}/setup.sh
-          colcon build --packages-select sts_hardware_interface
+          colcon build --packages-select feetech_hardware_interface
 
       - name: colcon test
         run: |
           . /opt/ros/${{ matrix.ros_distro }}/setup.sh
           . install/setup.sh
-          colcon test --packages-select sts_hardware_interface --event-handlers console_direct+
+          colcon test --packages-select feetech_hardware_interface --event-handlers console_direct+
           colcon test-result --verbose
 
       - uses: actions/upload-artifact@v7
@@ -200,28 +200,28 @@ jobs:
       - uses: actions/checkout@v7
         with:
           submodules: recursive
-          path: src/sts_hardware_interface
+          path: src/feetech_hardware_interface
 
       - uses: prefix-dev/setup-pixi@v0.9.0
         with:
-          manifest-path: src/sts_hardware_interface/.github/windows/pixi.toml
+          manifest-path: src/feetech_hardware_interface/.github/windows/pixi.toml
           cache: true
 
       - name: colcon build
         run: >
-          pixi run --manifest-path src/sts_hardware_interface/.github/windows/pixi.toml
-          colcon build --merge-install --packages-select sts_hardware_interface
+          pixi run --manifest-path src/feetech_hardware_interface/.github/windows/pixi.toml
+          colcon build --merge-install --packages-select feetech_hardware_interface
           --cmake-args -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
 
       - name: colcon test (unit tests and lint, not the launch tests)
         run: >
-          pixi run --manifest-path src/sts_hardware_interface/.github/windows/pixi.toml
-          colcon test --merge-install --packages-select sts_hardware_interface
+          pixi run --manifest-path src/feetech_hardware_interface/.github/windows/pixi.toml
+          colcon test --merge-install --packages-select feetech_hardware_interface
           --ctest-args -E launch --event-handlers console_direct+
 
       - name: colcon test-result
         run: >
-          pixi run --manifest-path src/sts_hardware_interface/.github/windows/pixi.toml
+          pixi run --manifest-path src/feetech_hardware_interface/.github/windows/pixi.toml
           colcon test-result --verbose
 
       - uses: actions/upload-artifact@v7

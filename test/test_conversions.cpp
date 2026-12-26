@@ -15,9 +15,9 @@
 #include <gtest/gtest.h>
 #include <cmath>
 #include <limits>
-#include "sts_hardware_interface/sts_conversions.hpp"
+#include "feetech_hardware_interface/sts_conversions.hpp"
 
-using namespace sts_hardware_interface::conversions;
+using namespace feetech_hardware_interface::conversions;
 
 // Reasonable max_velocity_steps for roundtrip tests (>= max raw value tested)
 static constexpr int TEST_MAX_VEL_STEPS = 4095;
