@@ -10,7 +10,14 @@
 
 **Status:** Modes 0 (Position), 1 (Velocity) and 2 (PWM/Effort) are tested on physical hardware; torque-magnitude calibration is still in progress. On STS, `/one_key_calibration` is covered by mock-mode unit tests only. [HLS support](#hls-servos) is tested on an HLS3950M, alone and on one bus with an STS3215, under ROS 2 Lyrical.
 
-This package was called `sts_hardware_interface`. See [Moving from sts_hardware_interface](#moving-from-sts_hardware_interface).
+> [!NOTE]
+> **`sts_hardware_interface` is now `feetech_hardware_interface`.** It drives STS and HLS servos. See [Moving from sts_hardware_interface](#moving-from-sts_hardware_interface).
+>
+> If you use STS servos only and do not want to change your project, use the `sts_only` tag. It keeps the old package name and has no HLS support:
+>
+> ```bash
+> git clone --branch sts_only https://github.com/adityakamath/sts_hardware_interface.git
+> ```
 
 ## Features
 
