@@ -366,6 +366,22 @@ hardware_interface::CallbackReturn STSHardwareInterface::on_init(
       }
     }
 
+    if (joint.parameters.count("direction")) {
+      try {
+        int dir = std::stoi(joint.parameters.at("direction"));
+        if (dir != 1 && dir != -1) {
+          RCLCPP_ERROR(logger_, "Joint '%s': Invalid direction %d (must be 1 or -1)",
+            joint.name.c_str(), dir);
+          return hardware_interface::CallbackReturn::ERROR;
+        }
+        joints_[i].direction = dir;
+      } catch (const std::exception &) {
+        RCLCPP_ERROR(logger_, "Joint '%s': Invalid direction value: '%s' (must be 1 or -1)",
+          joint.name.c_str(), joint.parameters.at("direction").c_str());
+        return hardware_interface::CallbackReturn::ERROR;
+      }
+    }
+
     // Parse motor-specific max_velocity_steps (model-dependent; per joint so different STS
     // models can share a bus). Must be parsed before max_velocity so the latter can override
     // the derived default below.
@@ -487,9 +503,9 @@ hardware_interface::CallbackReturn STSHardwareInterface::on_init(
       }
     }
 
-    RCLCPP_INFO(logger_, "Joint '%s': motor_id=%d, mode=%d, read-only=%s, limits: pos[%.2f, %.2f] vel[%.2f] eff[%.2f], max_velocity_steps=%d",
+    RCLCPP_INFO(logger_, "Joint '%s': motor_id=%d, mode=%d, direction=%d, read-only=%s, limits: pos[%.2f, %.2f] vel[%.2f] eff[%.2f], max_velocity_steps=%d",
       joint.name.c_str(), joints_[i].motor_id, joints_[i].operating_mode,
-      joints_[i].readonly ? "true" : "false",
+      joints_[i].direction, joints_[i].readonly ? "true" : "false",
       joints_[i].position_min, joints_[i].position_max, joints_[i].velocity_max, joints_[i].effort_max, joints_[i].max_velocity_steps);
 
     // Parse optional EEPROM settings (absent = do not write, preserve the servo's value).
@@ -780,7 +796,7 @@ hardware_interface::CallbackReturn STSHardwareInterface::on_configure(
   for (const auto & joint : joints_) {
     if (joint.readonly || joint.operating_mode != MODE_SERVO || !joint.has_position_limits) continue;
     const auto [lo, hi] = conversions::position_limits_to_raw(
-      joint.position_min, joint.position_max, joint.position_center);
+      joint.position_min, joint.position_max, joint.position_center, joint.direction);
     if (lo >= hi) {
       RCLCPP_ERROR(logger_, "Motor %d (joint '%s'): position limits [%.3f, %.3f] rad leave no servo range ([%d, %d] steps with center %d)",
         joint.motor_id, joint.name.c_str(), joint.position_min, joint.position_max, lo, hi, joint.position_center);
@@ -1123,7 +1139,7 @@ hardware_interface::return_type STSHardwareInterface::read(
       SMS_STS_PRESENT_POSITION_L - SMS_STS_PRESENT_POSITION_L,
       SMS_STS_PRESENT_POSITION_H - SMS_STS_PRESENT_POSITION_L,
       SMS_STS_DIRECTION_BIT_POS);
-    put_state(ST_POSITION, i, conversions::raw_position_to_radians(raw_position, joints_[i].position_center));
+    put_state(ST_POSITION, i, conversions::raw_position_to_radians(raw_position, joints_[i].position_center, joints_[i].direction));
 
     // Always clamp the reported position to URDF limits. A joint can drift past software limits
     // under gravity during estop, or be physically moved outside limits before startup. Clamping
@@ -1138,7 +1154,7 @@ hardware_interface::return_type STSHardwareInterface::read(
       SMS_STS_PRESENT_SPEED_L - SMS_STS_PRESENT_POSITION_L,
       SMS_STS_PRESENT_SPEED_H - SMS_STS_PRESENT_POSITION_L,
       SMS_STS_DIRECTION_BIT_POS);
-    put_state(ST_VELOCITY, i, conversions::raw_velocity_to_rad_s(raw_velocity));
+    put_state(ST_VELOCITY, i, conversions::raw_velocity_to_rad_s(raw_velocity, joints_[i].direction));
 
     int raw_load = ServoUtils::readSignedWordFromBuffer(
       feedback,
@@ -1148,7 +1164,7 @@ hardware_interface::return_type STSHardwareInterface::read(
     // Convert load percentage to effort: (-100% to 100%) -> (-1.0 to 1.0)
     // Motor load is absolute - doesn't depend on max_effort limit
     double load_percentage = raw_load * LOAD_SCALE;  // 0.1 units per percent
-    put_state(ST_EFFORT, i, load_percentage / 100.0);
+    put_state(ST_EFFORT, i, joints_[i].direction * (load_percentage / 100.0));
 
     int raw_voltage = feedback[SMS_STS_PRESENT_VOLTAGE - SMS_STS_PRESENT_POSITION_L];
     put_state(ST_VOLTAGE, i, static_cast<double>(raw_voltage) * VOLTAGE_SCALE);
@@ -1229,7 +1245,7 @@ hardware_interface::return_type STSHardwareInterface::write(
     for (size_t idx : servo_motor_indices_) {
       if (joints_[idx].readonly) continue;
       const int raw_present = conversions::radians_to_raw_position(
-        state_val(ST_POSITION, idx), joints_[idx].position_center);
+        state_val(ST_POSITION, idx), joints_[idx].position_center, joints_[idx].direction);
       const int slow_speed = conversions::rad_s_to_raw_speed(0.5, joints_[idx].max_velocity_steps);
       const int acceleration = conversions::clamp_acceleration(cmd_val(CMD_ACCELERATION, idx));
       if (auto r = check_write(servo_->WritePosEx(joints_[idx].motor_id, raw_present, slow_speed, acceleration), idx, "hold position"); r.has_value()) {
@@ -1284,7 +1300,7 @@ hardware_interface::return_type STSHardwareInterface::write(
         double target_position = conversions::apply_limit(
           estop_hold_.position_command(idx, cmd_val(CMD_POSITION, idx), state_val(ST_POSITION, idx), kEstopHoldTolerance),
           joints_[idx].position_min, joints_[idx].position_max, joints_[idx].has_position_limits);
-        servo_sync_positions_[j] = conversions::radians_to_raw_position(target_position, joints_[idx].position_center);
+        servo_sync_positions_[j] = conversions::radians_to_raw_position(target_position, joints_[idx].position_center, joints_[idx].direction);
         servo_sync_deltas_[j] = std::abs(target_position - state_val(ST_POSITION, idx));
         max_delta_rad = std::max(max_delta_rad, servo_sync_deltas_[j]);
         servo_sync_accelerations_[j] = static_cast<u8>(conversions::clamp_acceleration(cmd_val(CMD_ACCELERATION, idx)));
@@ -1333,7 +1349,7 @@ hardware_interface::return_type STSHardwareInterface::write(
           joints_[idx].position_min, joints_[idx].position_max, joints_[idx].has_position_limits);
         double max_speed = conversions::apply_limit(cmd_val(CMD_VELOCITY, idx), 0.0, joints_[idx].velocity_max, joints_[idx].has_velocity_limits);
 
-        int raw_position = conversions::radians_to_raw_position(target_position, joints_[idx].position_center);
+        int raw_position = conversions::radians_to_raw_position(target_position, joints_[idx].position_center, joints_[idx].direction);
         // rad_s_to_raw_speed: unsigned magnitude conversion for position mode — no sign inversion.
         // velocity command == 0.0 (not declared / not written) → raw 0 = STS protocol max speed.
         int raw_max_speed = conversions::rad_s_to_raw_speed(
@@ -1359,7 +1375,7 @@ hardware_interface::return_type STSHardwareInterface::write(
       for (size_t j = 0; j < velocity_motor_indices_.size(); ++j) {
         size_t idx = velocity_motor_indices_[j];
         double target_velocity = conversions::apply_limit(cmd_val(CMD_VELOCITY, idx), -joints_[idx].velocity_max, joints_[idx].velocity_max, joints_[idx].has_velocity_limits);
-        velocity_sync_velocities_[j] = conversions::rad_s_to_raw_velocity(target_velocity, joints_[idx].max_velocity_steps);
+        velocity_sync_velocities_[j] = conversions::rad_s_to_raw_velocity(target_velocity, joints_[idx].max_velocity_steps, joints_[idx].direction);
         velocity_sync_deltas_[j] = std::abs(target_velocity - state_val(ST_VELOCITY, idx));
         max_delta_rad_s = std::max(max_delta_rad_s, velocity_sync_deltas_[j]);
       }
@@ -1396,7 +1412,7 @@ hardware_interface::return_type STSHardwareInterface::write(
       // Individual writes for single velocity motor or when SyncWrite disabled
       for (size_t idx : velocity_motor_indices_) {
         double target_velocity = conversions::apply_limit(cmd_val(CMD_VELOCITY, idx), -joints_[idx].velocity_max, joints_[idx].velocity_max, joints_[idx].has_velocity_limits);
-        int raw_velocity = conversions::rad_s_to_raw_velocity(target_velocity, joints_[idx].max_velocity_steps);
+        int raw_velocity = conversions::rad_s_to_raw_velocity(target_velocity, joints_[idx].max_velocity_steps, joints_[idx].direction);
         int acceleration = conversions::clamp_acceleration(cmd_val(CMD_ACCELERATION, idx));
 
         if (auto r = check_write(servo_->WriteSpe(joints_[idx].motor_id, raw_velocity, acceleration), idx, "velocity"); r.has_value()) {
@@ -1413,7 +1429,8 @@ hardware_interface::return_type STSHardwareInterface::write(
       for (size_t j = 0; j < pwm_motor_indices_.size(); ++j) {
         size_t idx = pwm_motor_indices_[j];
         pwm_sync_pwm_values_[j] = conversions::effort_to_raw_pwm(
-          conversions::normalize_effort(cmd_val(CMD_EFFORT, idx), joints_[idx].effort_max, joints_[idx].has_effort_limits));
+          conversions::normalize_effort(cmd_val(CMD_EFFORT, idx), joints_[idx].effort_max, joints_[idx].has_effort_limits),
+          joints_[idx].direction);
       }
 
       servo_->SyncWritePwm(pwm_sync_ids_.data(), pwm_sync_ids_.size(), pwm_sync_pwm_values_.data());
@@ -1422,7 +1439,8 @@ hardware_interface::return_type STSHardwareInterface::write(
       // Individual writes for single PWM motor or when SyncWrite disabled
       for (size_t idx : pwm_motor_indices_) {
         int raw_pwm = conversions::effort_to_raw_pwm(
-          conversions::normalize_effort(cmd_val(CMD_EFFORT, idx), joints_[idx].effort_max, joints_[idx].has_effort_limits));
+          conversions::normalize_effort(cmd_val(CMD_EFFORT, idx), joints_[idx].effort_max, joints_[idx].has_effort_limits),
+          joints_[idx].direction);
         if (auto r = check_write(servo_->WritePwm(joints_[idx].motor_id, raw_pwm), idx, "PWM"); r.has_value()) {
           return hardware_interface::return_type::ERROR;
         }
@@ -1697,7 +1715,7 @@ void STSHardwareInterface::process_pending_one_key_calibration_mock()
     // Simulate CalibrationOfs: the motor's current physical position becomes
     // raw step 2048 (the Feetech STS encoder midpoint) without actually moving.
     put_state(ST_POSITION, idx, conversions::raw_position_to_radians(
-        conversions::STS_MIDPOINT_RAW_POSITION, joints_[idx].position_center));
+        conversions::STS_MIDPOINT_RAW_POSITION, joints_[idx].position_center, joints_[idx].direction));
     put_cmd(CMD_POSITION, idx, state_val(ST_POSITION, idx));  // Hold at the new calibrated position
 
     RCLCPP_INFO(logger_, "One-key calibration (mock): motor %d (joint '%s') position set to raw step %d",
@@ -1799,7 +1817,7 @@ bool STSHardwareInterface::seed_servo_commands_from_feedback()
       return false;
     }
 
-    double position = conversions::raw_position_to_radians(raw_position, joints_[idx].position_center);
+    double position = conversions::raw_position_to_radians(raw_position, joints_[idx].position_center, joints_[idx].direction);
     if (joints_[idx].has_position_limits) {
       position = std::clamp(position, joints_[idx].position_min, joints_[idx].position_max);
     }
