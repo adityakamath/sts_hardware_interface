@@ -134,6 +134,19 @@ private:
                                           // (steady-state hold — avoids noise-driven re-scaling). (default: 0.01 rad)
 
   // Lifecycle parameter
+  // How much travel [s] velocity-mode wheels keep queued in step mode (0 = off: plain wheel mode).
+  // See step_deadman.hpp.
+  double velocity_deadman_s_{0.0};
+  std::vector<int> step_remaining_;  // Steps still queued per joint: read, then predicted after a write
+  std::vector<double> step_travel_;  // Steps travelled per joint since activation (raw direction)
+  std::vector<std::int16_t> step_sync_positions_;
+  std::vector<std::uint16_t> step_sync_speeds_;
+
+  /// Puts a velocity joint's servo in step mode, saved on the servo, so a power dip keeps it there.
+  bool init_step_mode(int motor_id);
+  /// Sends this cycle's top-ups to the velocity joints, with the accelerations already worked out.
+  hardware_interface::return_type write_steps();
+
   bool reset_states_on_activate_;  // Reset position/velocity states on activation (default: true)
   bool hold_position_on_activate_;  // Seed servo position commands from the real position on activation (default: false)
 

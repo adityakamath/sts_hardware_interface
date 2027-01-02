@@ -204,6 +204,12 @@ if(BUILD_TESTING)
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   )
 
+  # C++ unit tests: what the step-mode velocity deadman queues each cycle (no ROS required)
+  ament_add_gtest(test_step_deadman test/test_step_deadman.cpp)
+  target_include_directories(test_step_deadman PRIVATE
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  )
+
   # C++ unit tests: the torque-off write from a crash or SIGHUP handler (no ROS required)
   ament_add_gtest(test_crash_torque_off test/test_crash_torque_off.cpp)
   target_include_directories(test_crash_torque_off PRIVATE

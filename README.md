@@ -83,6 +83,15 @@ Releasing turns the torque back on without a jump. The driver first sets each se
 
 A controller keeps its old command during an emergency stop, so a trajectory controller that is still running tries to continue its old move after the release. Cancel its goal and deactivate it during the stop, and activate it again after the release (`so_arm_ros2` does this).
 
+## Velocity deadman
+
+In wheel mode (1) a servo keeps its last speed for as long as it has power. With `velocity_deadman` set, velocity-mode joints are driven in step mode (3) instead: every command adds steps to what the servo still has to travel, and the driver keeps only that many seconds of travel queued. If the host hangs, loses power, or the driver is frozen or killed, the queue runs out and the wheel stops, then holds.
+
+- The command interface is unchanged. Position state is accumulated from the steps travelled (from zero at activation); travel while the torque is off is not counted.
+- Step mode and zero angle limits are **saved on the servo**, so a power dip cannot bring a wheel back in wheel mode. Activating with `velocity_deadman: 0` puts wheel mode back; the angle limits stay 0, so restore them before using such a servo in position mode.
+- The queue is never shorter than the braking distance (`proportional_acc_max` sets the ramp).
+- Tried on one STS3215 (`ST3215`, Kiwi base). Other models and firmware have not been checked.
+
 ## When the driver stops without a clean shutdown
 
 The servo keeps its torque-enable register until something writes it. The SDK register map has no host-timeout or watchdog register, so a servo does not release the torque when the host stops talking. The driver writes torque off only while it runs its shutdown path. What happens depends on how the process ends:
@@ -94,6 +103,8 @@ The servo keeps its torque-enable register until something writes it. The SDK re
 | SIGKILL, power loss or a crash of the host, a USB drop, a hung driver | **Stays on.** Nothing can run. The arm stays stiff and holds its last goal. |
 
 If the torque stayed on, the arm keeps holding its pose. To release it, start the driver and call the `emergency_stop` service (see above), or cut the servo power. A new start of the driver turns the torque on again.
+
+Velocity-mode joints with [`velocity_deadman`](#velocity-deadman) stop moving by themselves in every row above; their torque still stays on where the table says so.
 
 A torque-off during a crash lets the arm fall under gravity. This is the same as a normal stop, so park the arm at rest before you stop the stack.
 
@@ -181,6 +192,7 @@ This node is recommended for all robots using STS motors to ensure safe operatio
 | `communication_timeout_ms` | int | 100 | Serial timeout: 1-1000 ms |
 | `read_cycle_budget_ms` | int | 15 | Time budget for the per-cycle SyncRead replies across all motors: 1-1000 ms. Motors not reached in time keep their last state. |
 | `use_sync_write` | bool | true | Enable SyncWrite for multi-motor setups |
+| `velocity_deadman` | double | 0 | Velocity-mode joints only. Seconds of travel (0.2–2.0) each servo keeps queued, so a silent host cannot leave a wheel running. `0` = off. See [Velocity deadman](#velocity-deadman). |
 | `enable_mock_mode` | bool | false | Simulation mode (no hardware) |
 | `proportional_vel_max` | int | 0 | **SyncWrite only.** Velocity value [0–smallest per-joint `max_velocity_steps` among servo-mode joints] assigned to the joint with the largest `\|target_position - current_position\|` delta. All others are scaled proportionally so every joint arrives at its target at the same time. Set to `0` to disable (falls back to per-joint commanded velocity, or raw 0 = hardware max speed if the interface is not declared). Has no effect when `use_sync_write=false`. |
 | `proportional_vel_deadband` | double | 0.01 | **SyncWrite only.** Minimum max-delta (rad) below which all joints revert to their commanded velocity (steady-state hold, avoids noise-driven re-scaling). Has no effect when `use_sync_write=false` or `proportional_vel_max=0`. |

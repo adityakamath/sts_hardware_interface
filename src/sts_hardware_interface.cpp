@@ -1,6 +1,7 @@
 /** @file sts_hardware_interface.cpp
  * @brief ros2_control hardware interface implementation for Feetech SMS_STS servo motors */
 
+#include "sts_hardware_interface/step_deadman.hpp"
 #include "sts_hardware_interface/sts_hardware_interface.hpp"
 
 #include <scservo/SMS_STS.h>
@@ -169,6 +170,20 @@ hardware_interface::CallbackReturn STSHardwareInterface::on_init(
   use_sync_write_ = parse_bool_param("use_sync_write", true);
   reset_states_on_activate_ = parse_bool_param("reset_states_on_activate", true);
   hold_position_on_activate_ = parse_bool_param("hold_position_on_activate", false);
+
+  // Parse velocity_deadman (seconds; 0 = off)
+  if (info_.hardware_parameters.count("velocity_deadman")) {
+    const auto & text = info_.hardware_parameters.at("velocity_deadman");
+    try {
+      velocity_deadman_s_ = std::stod(text);
+    } catch (const std::exception &) {
+      velocity_deadman_s_ = -1.0;
+    }
+    if (!(velocity_deadman_s_ == 0.0 || (velocity_deadman_s_ >= 0.2 && velocity_deadman_s_ <= 2.0))) {
+      RCLCPP_ERROR(logger_, "Invalid velocity_deadman: '%s' (0 = off, else 0.2 to 2.0 seconds)", text.c_str());
+      return hardware_interface::CallbackReturn::ERROR;
+    }
+  }
 
   // Parse proportional acceleration parameters
   try {
@@ -557,6 +572,10 @@ hardware_interface::CallbackReturn STSHardwareInterface::on_init(
   velocity_sync_velocities_.resize(velocity_motor_indices_.size());
   velocity_sync_accelerations_.resize(velocity_motor_indices_.size());
   velocity_sync_deltas_.resize(velocity_motor_indices_.size());
+  step_sync_positions_.resize(velocity_motor_indices_.size());
+  step_sync_speeds_.resize(velocity_motor_indices_.size());
+  step_remaining_.assign(joints_.size(), 0);
+  step_travel_.assign(joints_.size(), 0.0);
   pwm_sync_pwm_values_.resize(pwm_motor_indices_.size());
 
   RCLCPP_INFO(logger_, "Motor groupings: %zu servo, %zu velocity, %zu PWM",
@@ -854,6 +873,18 @@ hardware_interface::CallbackReturn STSHardwareInterface::on_activate(
       return hardware_interface::CallbackReturn::ERROR;
     }
 
+    if (velocity_deadman_s_ > 0.0 && joints_[i].operating_mode == MODE_VELOCITY && !joints_[i].readonly) {
+      if (!init_step_mode(joints_[i].motor_id)) {
+        RCLCPP_ERROR(logger_, "Motor %d (joint '%s'): could not set step mode for velocity_deadman",
+          joints_[i].motor_id, joints_[i].name.c_str());
+        return hardware_interface::CallbackReturn::ERROR;
+      }
+      step_remaining_[i] = 0;
+      step_travel_[i] = 0.0;
+      RCLCPP_INFO(logger_, "Motor %d (joint '%s'): velocity deadman on, %.2f s of travel queued",
+        joints_[i].motor_id, joints_[i].name.c_str(), velocity_deadman_s_);
+    }
+
     RCLCPP_INFO(logger_, "Motor %d (joint '%s') initialized in mode %d, torque %s",
       joints_[i].motor_id, joints_[i].name.c_str(), joints_[i].operating_mode,
       joints_[i].readonly ? "disabled (read-only)" : "enabled");
@@ -1123,7 +1154,17 @@ hardware_interface::return_type STSHardwareInterface::read(
       SMS_STS_PRESENT_POSITION_L - SMS_STS_PRESENT_POSITION_L,
       SMS_STS_PRESENT_POSITION_H - SMS_STS_PRESENT_POSITION_L,
       SMS_STS_DIRECTION_BIT_POS);
-    put_state(ST_POSITION, i, conversions::raw_position_to_radians(raw_position, joints_[i].position_center));
+    if (velocity_deadman_s_ > 0.0 && joints_[i].operating_mode == MODE_VELOCITY && !joints_[i].readonly) {
+      // Step mode: the register counts the steps still queued, so travel is what has gone from it.
+      // With the torque off the queue is dropped, not travelled.
+      if (!emergency_stop_active_) {
+        step_travel_[i] += step_remaining_[i] - raw_position;
+      }
+      step_remaining_[i] = raw_position;
+      put_state(ST_POSITION, i, -step_travel_[i] * conversions::STEPS_TO_RAD);
+    } else {
+      put_state(ST_POSITION, i, conversions::raw_position_to_radians(raw_position, joints_[i].position_center));
+    }
 
     // Always clamp the reported position to URDF limits. A joint can drift past software limits
     // under gravity during estop, or be physically moved outside limits before startup. Clamping
@@ -1348,7 +1389,11 @@ hardware_interface::return_type STSHardwareInterface::write(
   }
 
   // ===== WRITE COMMANDS FOR VELOCITY MODE MOTORS =====
-  if (!velocity_motor_indices_.empty()) {
+  if (!velocity_motor_indices_.empty() && velocity_deadman_s_ > 0.0) {
+    if (auto result = write_steps(); result != hardware_interface::return_type::OK) {
+      return result;
+    }
+  } else if (!velocity_motor_indices_.empty()) {
     if (use_sync_write_ && velocity_motor_indices_.size() > 1) {
       // Pass 1: compute clamped target velocities, per-wheel deltas, and the maximum delta.
       // Delta = |target - current| in rad/s, matching exactly what the servo will ramp through.
@@ -1432,6 +1477,78 @@ hardware_interface::return_type STSHardwareInterface::write(
 
   consecutive_write_errors_ = 0;
 
+  return hardware_interface::return_type::OK;
+}
+
+bool STSHardwareInterface::init_step_mode(int motor_id)
+{
+  const u8 id = static_cast<u8>(motor_id);
+  if (!servo_->EnableTorque(id, 0)) {
+    return false;
+  }
+  // Saved (EEPROM unlocked) only when it differs. Angle limits of 0 let the count run past one turn.
+  if (servo_->readByte(id, SMS_STS_MODE) != step_deadman::kModeStep ||
+    servo_->ReadMinAngleLimit(motor_id) != 0 || servo_->ReadMaxAngleLimit(motor_id) != 0)
+  {
+    if (!servo_->unLockEeprom(id)) {
+      return false;
+    }
+    const bool written = servo_->WriteMinAngleLimit(id, 0) && servo_->WriteMaxAngleLimit(id, 0) &&
+      servo_->writeByte(id, SMS_STS_MODE, step_deadman::kModeStep);
+    if (!servo_->LockEeprom(id) || !written) {
+      return false;
+    }
+  }
+  return servo_->readByte(id, SMS_STS_MODE) == step_deadman::kModeStep && servo_->EnableTorque(id, 1);
+}
+
+hardware_interface::return_type STSHardwareInterface::write_steps()
+{
+  // Proportional ramps, as in wheel mode, so wheels starting together arrive together.
+  double max_delta = 0.0;
+  for (size_t j = 0; j < velocity_motor_indices_.size(); ++j) {
+    const size_t idx = velocity_motor_indices_[j];
+    const double target = conversions::apply_limit(cmd_val(CMD_VELOCITY, idx),
+        -joints_[idx].velocity_max, joints_[idx].velocity_max, joints_[idx].has_velocity_limits);
+    velocity_sync_deltas_[j] = std::abs(target - state_val(ST_VELOCITY, idx));
+    max_delta = std::max(max_delta, velocity_sync_deltas_[j]);
+  }
+
+  for (size_t j = 0; j < velocity_motor_indices_.size(); ++j) {
+    const size_t idx = velocity_motor_indices_[j];
+    const double target_velocity = conversions::apply_limit(cmd_val(CMD_VELOCITY, idx),
+        -joints_[idx].velocity_max, joints_[idx].velocity_max, joints_[idx].has_velocity_limits);
+    const int command = conversions::rad_s_to_raw_velocity(target_velocity, joints_[idx].max_velocity_steps);
+    const int measured = conversions::rad_s_to_raw_velocity(state_val(ST_VELOCITY, idx), joints_[idx].max_velocity_steps);
+    // Never 0 while proportional_acc_max is set: the braking distance is worked out from this.
+    int acc = conversions::clamp_acceleration(cmd_val(CMD_ACCELERATION, idx));
+    if (proportional_acc_max_ != 0) {
+      acc = max_delta < proportional_acc_deadband_rad_s_ ? proportional_acc_max_ : std::clamp(
+        static_cast<int>(std::lround(velocity_sync_deltas_[j] / max_delta * proportional_acc_max_)),
+        1, proportional_acc_max_);
+    }
+    const auto top = step_deadman::top_up(command, measured, step_remaining_[idx], velocity_deadman_s_, acc);
+    velocity_sync_accelerations_[j] = static_cast<u8>(acc);
+    step_sync_positions_[j] = static_cast<s16>(top.add);
+    step_sync_speeds_[j] = static_cast<u16>(std::min(top.speed, joints_[idx].max_velocity_steps));
+    // Predicted until the next good read: a failed read must not make the queue grow.
+    step_remaining_[idx] += top.add;
+  }
+
+  if (use_sync_write_ && velocity_motor_indices_.size() > 1) {
+    servo_->SyncWritePosEx(
+      velocity_sync_ids_.data(), velocity_sync_ids_.size(),
+      step_sync_positions_.data(), step_sync_speeds_.data(), velocity_sync_accelerations_.data());
+  } else {
+    for (size_t j = 0; j < velocity_motor_indices_.size(); ++j) {
+      const size_t idx = velocity_motor_indices_[j];
+      if (auto r = check_write(servo_->WritePosEx(joints_[idx].motor_id, step_sync_positions_[j],
+          step_sync_speeds_[j], velocity_sync_accelerations_[j]), idx, "step"); r.has_value())
+      {
+        return hardware_interface::return_type::ERROR;
+      }
+    }
+  }
   return hardware_interface::return_type::OK;
 }
 
@@ -1855,6 +1972,12 @@ bool STSHardwareInterface::attempt_error_recovery()
       RCLCPP_ERROR(logger_, "Failed to reinitialize motor %d (joint '%s') after recovery: %s",
         joints_[i].motor_id, joints_[i].name.c_str(), r->c_str());
       return false;
+    }
+    if (velocity_deadman_s_ > 0.0 && joints_[i].operating_mode == MODE_VELOCITY && !joints_[i].readonly) {
+      if (!init_step_mode(joints_[i].motor_id)) {
+        return false;
+      }
+      step_remaining_[i] = 0;
     }
   }
 
