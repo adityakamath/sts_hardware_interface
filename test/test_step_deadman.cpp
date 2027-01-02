@@ -45,3 +45,9 @@ TEST(StepDeadman, NeverSendsSpeedZero)
 {
   EXPECT_GT(top_up(0, 0, 500, 0.4, 25).speed, 0);
 }
+
+TEST(StepDeadman, SendsTheCommandedSpeedNotTheMeasuredOne)
+{
+  EXPECT_EQ(top_up(1000, 1150, 400, 0.4, 25).speed, 1000);
+  EXPECT_EQ(top_up(0, 700, 100, 0.4, 25).speed, 700);
+}

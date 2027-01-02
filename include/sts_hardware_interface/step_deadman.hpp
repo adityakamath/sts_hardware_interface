@@ -57,7 +57,8 @@ inline TopUp top_up(int command, int measured, int remaining, double horizon_s, 
   if (command == 0 && std::abs(add) < kRestSteps) {
     add = 0;
   }
-  return {add, std::max({std::abs(command), std::abs(measured), kMinSpeed})};
+  // The commanded speed, not the measured one: sending back what was measured lets noise ratchet it up.
+  return {add, std::max(command != 0 ? std::abs(command) : std::abs(measured), kMinSpeed)};
 }
 
 }  // namespace sts_hardware_interface::step_deadman
