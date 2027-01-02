@@ -87,7 +87,12 @@ ros2 launch sts_hardware_interface single_motor_velocity.launch.py serial_port:=
 
 # In mock mode (no hardware required)
 ros2 launch sts_hardware_interface single_motor_velocity.launch.py use_mock:=true
+
+# With the velocity deadman: the wheel stops by itself if the computer goes silent
+ros2 launch sts_hardware_interface single_motor_velocity.launch.py velocity_deadman:=0.4
 ```
+
+> **Velocity deadman:** it puts the servo in step mode and saves that on the servo. Read [Velocity deadman](../README.md#velocity-deadman) before using it. To try it, raise the wheel, command a speed, then freeze the driver with `pkill -STOP -f ros2_control_node`: the wheel stops. `pkill -CONT -f ros2_control_node` resumes it.
 
 > **Note:** `joint_state_publisher_gui` is **not** used with these launch files. When the
 > `ros2_control` stack is running, `joint_state_broadcaster` already publishes to `/joint_states`
@@ -327,6 +332,7 @@ ros2 topic echo /state_interfaces_broadcaster/values
 | `baud_rate` | int | `1000000` | All | Communication baud rate |
 | `use_mock` | bool | `false` | All | Enable mock mode (no hardware) |
 | `motor_id` | int | `1` | single_motor_velocity, single_motor_position, single_motor_pwm | Motor ID on serial bus |
+| `velocity_deadman` | double | `0` (off) | single_motor_velocity | Seconds of travel the servo keeps queued (0.2–2.0) |
 | `max_effort` | double | `1.0` | single_motor_pwm | Maximum PWM duty cycle cap (0.0, 1.0] |
 
 ---
@@ -608,6 +614,7 @@ colcon test-result --verbose
 
 | Test File | Type | Tests | What Is Covered |
 |---|---|---|---|
+| `test_step_deadman.cpp` | C++ unit | 8 | What the velocity deadman queues each cycle |
 | `test_conversions.cpp` | C++ unit | 33 | All unit conversion math (steps↔radians with configurable center, velocity, effort, speed, acceleration, clamping, ±∞ edge cases) |
 | `test_hardware_interface.cpp` | C++ unit | 113 | Mock-mode lifecycle, parameter validation, read/write behavior for all three operating modes, emergency stop |
 | `test_single_motor_velocity.launch.py` | Launch integration | 6 | Full controller_manager stack — single velocity-mode motor in mock mode |
@@ -620,7 +627,7 @@ colcon test-result --verbose
 ```bash
 # C++ unit tests only (fast, no ROS nodes required)
 colcon test --packages-select sts_hardware_interface \
-  --ctest-args -R "test_conversions|test_hardware_interface"
+  --ctest-args -R "test_conversions|test_hardware_interface|test_step_deadman"
 
 # Launch integration tests only
 colcon test --packages-select sts_hardware_interface \

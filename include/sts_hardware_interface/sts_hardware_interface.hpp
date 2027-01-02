@@ -144,6 +144,8 @@ private:
 
   /// Puts a velocity joint's servo in step mode, saved on the servo, so a power dip keeps it there.
   bool init_step_mode(int motor_id);
+  /// Whether this joint is driven in step mode for the velocity deadman.
+  bool uses_deadman(size_t idx) const;
   /// Sends this cycle's top-ups to the velocity joints, with the accelerations already worked out.
   hardware_interface::return_type write_steps();
 

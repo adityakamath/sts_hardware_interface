@@ -1,3 +1,6 @@
+// Copyright 2026 Aditya Kamath
+// Licensed under the Apache License, Version 2.0
+
 #include <gtest/gtest.h>
 
 #include "sts_hardware_interface/step_deadman.hpp"

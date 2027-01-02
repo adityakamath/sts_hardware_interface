@@ -85,6 +85,9 @@
       <param name="enable_mock_mode">$(arg use_mock)</param>  <!-- Simulation mode without hardware (default: false) -->
       <param name="reset_states_on_activate">true</param>  <!-- Reset position/velocity to zero on activation (default: true) -->
       <param name="hold_position_on_activate">false</param>  <!-- Seed position-mode commands from the real position on activation so servos hold still (default: false) -->
+      <!-- Dead man's switch for the velocity-mode wheels (IDs 3 and 4); the other modes are not affected.
+           Seconds of travel kept queued, 0.2-2.0; off by default. See "Velocity deadman" in the README. -->
+      <!-- <param name="velocity_deadman">0.4</param> -->
     </hardware>
 
     <!-- Position Mode Motors (Mode 0) - IDs 1 and 2 -->

@@ -15,7 +15,7 @@
 - **Multi-motor:** 1 to 253 motors on one serial bus, with SyncWrite for chains
 - **Three operating modes per motor:** Position, Velocity and PWM/Effort, mixable on the same bus
 - **State feedback:** position, velocity, load, voltage, temperature, current, motion status
-- **Safety:** broadcast emergency stop, hardware limits, automatic error recovery
+- **Safety:** broadcast emergency stop, hardware limits, automatic error recovery, and an optional [velocity deadman](#velocity-deadman) that stops wheels when the host goes silent
 - **EEPROM configuration:** optional per-joint PID and protection parameters written at startup
 - **Read-only joints:** joints with no command interface have torque disabled but still report state, so a leader arm can share a bus with follower arms
 - **REP-103:** automatic direction inversion for counter-clockwise-positive rotation
@@ -85,12 +85,33 @@ A controller keeps its old command during an emergency stop, so a trajectory con
 
 ## Velocity deadman
 
-In wheel mode (1) a servo keeps its last speed for as long as it has power. With `velocity_deadman` set, velocity-mode joints are driven in step mode (3) instead: every command adds steps to what the servo still has to travel, and the driver keeps only that many seconds of travel queued. If the host hangs, loses power, or the driver is frozen or killed, the queue runs out and the wheel stops, then holds.
+An STS servo in wheel mode keeps its last speed for as long as it has power, and it has no host timeout. The emergency stop, a controller's `cmd_vel_timeout` and the torque-off on a crash all need the host to be running. With `velocity_deadman` set, the wheels also stop when it isn't:
 
-- The command interface is unchanged. Position state is accumulated from the steps travelled (from zero at activation); travel while the torque is off is not counted.
-- Step mode and zero angle limits are **saved on the servo**, so a power dip cannot bring a wheel back in wheel mode. Activating with `velocity_deadman: 0` puts wheel mode back; the angle limits stay 0, so restore them before using such a servo in position mode.
-- The queue is never shorter than the braking distance (`proportional_acc_max` sets the ramp).
-- Tried on one STS3215 (`ST3215`, Kiwi base). Other models and firmware have not been checked.
+```xml
+<hardware>
+  <plugin>sts_hardware_interface/STSHardwareInterface</plugin>
+  <param name="serial_port">/dev/ttyACM0</param>
+  <param name="velocity_deadman">0.4</param>  <!-- seconds, 0.2-2.0; 0 = off (default) -->
+</hardware>
+```
+
+Velocity-mode joints are then driven in step mode (3). Each write *adds* steps to what the servo still has to travel, and the driver keeps only `velocity_deadman` seconds of travel queued, topping it up every cycle. If the host hangs or loses power, or the driver is frozen or killed, the queue runs out and the wheel stops.
+
+Measured on a three-wheel LeKiwi base (STS3215, 20 Hz, 0.4 s, wheels off the ground, at about 1.7 rad/s):
+
+| Event | Result |
+|---|---|
+| `ros2_control_node` frozen (`SIGSTOP`) for 1.5 s | wheels stopped after about 0.4 s of travel (in wheel mode they kept turning) |
+| `ros2_control_node` killed (`SIGKILL`) | wheels stopped within about 1 s |
+| Steady running and reversals | speed matched the command |
+
+Before you use it:
+
+- **Nothing changes for controllers.** The command and state interfaces are the same. `position` is accumulated from the steps travelled, starting at zero on activation; travel while the torque is off is not counted.
+- **It is saved on the servo.** Step mode and zero angle limits are written to EEPROM, so a servo that loses power does not come back in wheel mode. Activating with `velocity_deadman` `0` restores wheel mode. The angle limits stay at 0: set them again before using that servo in position mode without `min_position`/`max_position`, or with other software.
+- **Torque stays on** after the wheel stops, so it holds its place.
+- **Pick the time for your control rate.** Use at least three to four control periods. The queue is never shorter than the braking distance, so a high speed with a low acceleration travels further than the time says. An acceleration of 0 is replaced by 50.
+- **Not tested** under load, on other servo models or firmware, with a real power cut, or together with `p_coefficient`/`i_coefficient`. It is not a substitute for a switch on the motor supply.
 
 ## When the driver stops without a clean shutdown
 

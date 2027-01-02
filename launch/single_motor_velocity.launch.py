@@ -15,6 +15,7 @@ both real hardware and mock/simulation mode for testing without motors.
 Example usage:
     ros2 launch sts_hardware_interface single_motor_velocity.launch.py serial_port:=/dev/ttyACM0
     ros2 launch sts_hardware_interface single_motor_velocity.launch.py use_mock:=true
+    ros2 launch sts_hardware_interface single_motor_velocity.launch.py velocity_deadman:=0.4
 """
 
 import os
@@ -72,11 +73,20 @@ def generate_launch_description():
         )
     )
 
+    declared_arguments.append(
+        DeclareLaunchArgument(
+            'velocity_deadman',
+            default_value='0',
+            description='Seconds of travel the servo keeps queued (0.2-2.0); 0 = off'
+        )
+    )
+
     # Initialize Arguments
     serial_port = LaunchConfiguration('serial_port')
     motor_id = LaunchConfiguration('motor_id')
     baud_rate = LaunchConfiguration('baud_rate')
     use_mock = LaunchConfiguration('use_mock')
+    velocity_deadman = LaunchConfiguration('velocity_deadman')
 
     # Get URDF via xacro
     robot_description_content = Command(
@@ -95,6 +105,8 @@ def generate_launch_description():
             'baud_rate:=', baud_rate,
             ' ',
             'use_mock:=', use_mock,
+            ' ',
+            'velocity_deadman:=', velocity_deadman,
         ]
     )
     robot_description = {

@@ -1786,6 +1786,22 @@ TEST(HardwareInterfaceInitTest, CommandInterfaceRequirements) {
 // on_init: proportional_acc_deadband parameter validation
 // ============================================================
 
+/** @brief velocity_deadman: 0 (off) or 0.2 to 2.0 seconds */
+TEST(HardwareInterfaceInitTest, VelocityDeadmanParameterValidation) {
+  for (const char * val : {"0", "0.0", "0.2", "0.4", "2.0"}) {
+    sts_hardware_interface::STSHardwareInterface hw;
+    auto info = make_valid_single_motor_info();
+    info.hardware_parameters["velocity_deadman"] = val;
+    EXPECT_EQ(init_hw(hw, info), CallbackReturn::SUCCESS) << "value=\"" << val << "\" should succeed";
+  }
+  for (const char * val : {"-0.4", "0.1", "2.5", "nan", "not_a_number"}) {
+    sts_hardware_interface::STSHardwareInterface hw;
+    auto info = make_valid_single_motor_info();
+    info.hardware_parameters["velocity_deadman"] = val;
+    EXPECT_EQ(init_hw(hw, info), CallbackReturn::ERROR) << "value=\"" << val << "\" should fail";
+  }
+}
+
 /** @brief proportional acceleration and velocity parameters */
 TEST(HardwareInterfaceInitTest, ProportionalParameterValidation) {
   // InvalidProportionalAccDeadbandReturnsError

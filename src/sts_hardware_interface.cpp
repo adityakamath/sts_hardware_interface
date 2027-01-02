@@ -867,27 +867,27 @@ hardware_interface::CallbackReturn STSHardwareInterface::on_activate(
   // Initialize all motors. Readonly joints get torque disabled and are never commanded.
   for (size_t i = 0; i < joints_.size(); ++i) {
     u8 enable_torque = joints_[i].readonly ? 0 : 1;
-    if (auto r = check(servo_->InitMotor(joints_[i].motor_id, joints_[i].operating_mode, enable_torque), "InitMotor"); r.has_value()) {
-      RCLCPP_ERROR(logger_, "Motor %d (joint '%s') in mode %d: %s",
-        joints_[i].motor_id, joints_[i].name.c_str(), joints_[i].operating_mode, r->c_str());
-      return hardware_interface::CallbackReturn::ERROR;
-    }
-
-    if (velocity_deadman_s_ > 0.0 && joints_[i].operating_mode == MODE_VELOCITY && !joints_[i].readonly) {
+    if (uses_deadman(i)) {
+      // Instead of InitMotor, which would put the servo in wheel mode first, saving both on it.
       if (!init_step_mode(joints_[i].motor_id)) {
         RCLCPP_ERROR(logger_, "Motor %d (joint '%s'): could not set step mode for velocity_deadman",
           joints_[i].motor_id, joints_[i].name.c_str());
         return hardware_interface::CallbackReturn::ERROR;
       }
+    } else if (auto r = check(servo_->InitMotor(joints_[i].motor_id, joints_[i].operating_mode, enable_torque), "InitMotor"); r.has_value()) {
+      RCLCPP_ERROR(logger_, "Motor %d (joint '%s') in mode %d: %s",
+        joints_[i].motor_id, joints_[i].name.c_str(), joints_[i].operating_mode, r->c_str());
+      return hardware_interface::CallbackReturn::ERROR;
+    }
+
+    if (uses_deadman(i)) {
       step_remaining_[i] = 0;
-      step_travel_[i] = 0.0;
+      if (reset_states_on_activate_) {
+        step_travel_[i] = 0.0;
+      }
       RCLCPP_INFO(logger_, "Motor %d (joint '%s'): velocity deadman on, %.2f s of travel queued",
         joints_[i].motor_id, joints_[i].name.c_str(), velocity_deadman_s_);
     }
-
-    RCLCPP_INFO(logger_, "Motor %d (joint '%s') initialized in mode %d, torque %s",
-      joints_[i].motor_id, joints_[i].name.c_str(), joints_[i].operating_mode,
-      joints_[i].readonly ? "disabled (read-only)" : "enabled");
   }
 
   // Zero position and velocity for all joints to initialize odometry (if enabled)
@@ -1154,7 +1154,7 @@ hardware_interface::return_type STSHardwareInterface::read(
       SMS_STS_PRESENT_POSITION_L - SMS_STS_PRESENT_POSITION_L,
       SMS_STS_PRESENT_POSITION_H - SMS_STS_PRESENT_POSITION_L,
       SMS_STS_DIRECTION_BIT_POS);
-    if (velocity_deadman_s_ > 0.0 && joints_[i].operating_mode == MODE_VELOCITY && !joints_[i].readonly) {
+    if (uses_deadman(i)) {
       // Step mode: the register counts the steps still queued, so travel is what has gone from it.
       // With the torque off the queue is dropped, not travelled.
       if (!emergency_stop_active_) {
@@ -1480,6 +1480,11 @@ hardware_interface::return_type STSHardwareInterface::write(
   return hardware_interface::return_type::OK;
 }
 
+bool STSHardwareInterface::uses_deadman(size_t idx) const
+{
+  return velocity_deadman_s_ > 0.0 && joints_[idx].operating_mode == MODE_VELOCITY && !joints_[idx].readonly;
+}
+
 bool STSHardwareInterface::init_step_mode(int motor_id)
 {
   const u8 id = static_cast<u8>(motor_id);
@@ -1487,19 +1492,19 @@ bool STSHardwareInterface::init_step_mode(int motor_id)
     return false;
   }
   // Saved (EEPROM unlocked) only when it differs. Angle limits of 0 let the count run past one turn.
-  if (servo_->readByte(id, SMS_STS_MODE) != step_deadman::kModeStep ||
+  if (servo_->readByte(id, SMS_STS_MODE) != step_deadman::MODE_STEP ||
     servo_->ReadMinAngleLimit(motor_id) != 0 || servo_->ReadMaxAngleLimit(motor_id) != 0)
   {
     if (!servo_->unLockEeprom(id)) {
       return false;
     }
     const bool written = servo_->WriteMinAngleLimit(id, 0) && servo_->WriteMaxAngleLimit(id, 0) &&
-      servo_->writeByte(id, SMS_STS_MODE, step_deadman::kModeStep);
+      servo_->writeByte(id, SMS_STS_MODE, step_deadman::MODE_STEP);
     if (!servo_->LockEeprom(id) || !written) {
       return false;
     }
   }
-  return servo_->readByte(id, SMS_STS_MODE) == step_deadman::kModeStep && servo_->EnableTorque(id, 1);
+  return servo_->readByte(id, SMS_STS_MODE) == step_deadman::MODE_STEP && servo_->EnableTorque(id, 1);
 }
 
 hardware_interface::return_type STSHardwareInterface::write_steps()
@@ -1522,23 +1527,28 @@ hardware_interface::return_type STSHardwareInterface::write_steps()
     const int measured = conversions::rad_s_to_raw_velocity(state_val(ST_VELOCITY, idx), joints_[idx].max_velocity_steps);
     // Never 0 while proportional_acc_max is set: the braking distance is worked out from this.
     int acc = conversions::clamp_acceleration(cmd_val(CMD_ACCELERATION, idx));
-    if (proportional_acc_max_ != 0) {
+    if (proportional_acc_max_ != 0 && use_sync_write_ && velocity_motor_indices_.size() > 1) {
       acc = max_delta < proportional_acc_deadband_rad_s_ ? proportional_acc_max_ : std::clamp(
         static_cast<int>(std::lround(velocity_sync_deltas_[j] / max_delta * proportional_acc_max_)),
         1, proportional_acc_max_);
+    }
+    if (acc == 0) {
+      acc = step_deadman::DEFAULT_ACC;
     }
     const auto top = step_deadman::top_up(command, measured, step_remaining_[idx], velocity_deadman_s_, acc);
     velocity_sync_accelerations_[j] = static_cast<u8>(acc);
     step_sync_positions_[j] = static_cast<s16>(top.add);
     step_sync_speeds_[j] = static_cast<u16>(std::min(top.speed, joints_[idx].max_velocity_steps));
-    // Predicted until the next good read: a failed read must not make the queue grow.
-    step_remaining_[idx] += top.add;
   }
 
   if (use_sync_write_ && velocity_motor_indices_.size() > 1) {
     servo_->SyncWritePosEx(
       velocity_sync_ids_.data(), velocity_sync_ids_.size(),
       step_sync_positions_.data(), step_sync_speeds_.data(), velocity_sync_accelerations_.data());
+    // Predicted until the next good read: a failed read must not make the queue grow.
+    for (size_t j = 0; j < velocity_motor_indices_.size(); ++j) {
+      step_remaining_[velocity_motor_indices_[j]] += step_sync_positions_[j];
+    }
   } else {
     for (size_t j = 0; j < velocity_motor_indices_.size(); ++j) {
       const size_t idx = velocity_motor_indices_[j];
@@ -1547,6 +1557,7 @@ hardware_interface::return_type STSHardwareInterface::write_steps()
       {
         return hardware_interface::return_type::ERROR;
       }
+      step_remaining_[idx] += step_sync_positions_[j];
     }
   }
   return hardware_interface::return_type::OK;
@@ -1968,16 +1979,17 @@ bool STSHardwareInterface::attempt_error_recovery()
     }
 
     u8 enable_torque = joints_[i].readonly ? 0 : 1;
-    if (auto r = check(servo_->InitMotor(joints_[i].motor_id, joints_[i].operating_mode, enable_torque), "InitMotor"); r.has_value()) {
-      RCLCPP_ERROR(logger_, "Failed to reinitialize motor %d (joint '%s') after recovery: %s",
-        joints_[i].motor_id, joints_[i].name.c_str(), r->c_str());
-      return false;
-    }
-    if (velocity_deadman_s_ > 0.0 && joints_[i].operating_mode == MODE_VELOCITY && !joints_[i].readonly) {
+    if (uses_deadman(i)) {
       if (!init_step_mode(joints_[i].motor_id)) {
+        RCLCPP_ERROR(logger_, "Motor %d (joint '%s'): could not set step mode during recovery",
+          joints_[i].motor_id, joints_[i].name.c_str());
         return false;
       }
       step_remaining_[i] = 0;
+    } else if (auto r = check(servo_->InitMotor(joints_[i].motor_id, joints_[i].operating_mode, enable_torque), "InitMotor"); r.has_value()) {
+      RCLCPP_ERROR(logger_, "Failed to reinitialize motor %d (joint '%s') after recovery: %s",
+        joints_[i].motor_id, joints_[i].name.c_str(), r->c_str());
+      return false;
     }
   }
 

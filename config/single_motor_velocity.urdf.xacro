@@ -6,6 +6,7 @@
   <xacro:arg name="motor_id" default="1"/>
   <xacro:arg name="baud_rate" default="1000000"/>
   <xacro:arg name="use_mock" default="false"/>
+  <xacro:arg name="velocity_deadman" default="0"/>
 
   <!-- Robot description -->
   <link name="base_link"/>
@@ -33,6 +34,9 @@
       <param name="use_sync_write">false</param>  <!-- Enable SyncWrite for multi-motor setups (default: true, disabled for single motor) -->
       <param name="enable_mock_mode">$(arg use_mock)</param>  <!-- Simulation mode without hardware (default: false) -->
       <param name="reset_states_on_activate">true</param>  <!-- Reset position/velocity to zero on activation (default: true) -->
+      <!-- Seconds of travel the servo keeps queued, so the wheel stops by itself if this computer goes silent.
+           0 = off (default), else 0.2-2.0. Uses step mode, saved on the servo: see "Velocity deadman" in the README. -->
+      <param name="velocity_deadman">$(arg velocity_deadman)</param>
     </hardware>
 
     <joint name="wheel_joint">

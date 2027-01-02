@@ -1,3 +1,6 @@
+// Copyright 2026 Aditya Kamath
+// Licensed under the Apache License, Version 2.0
+
 // A dead man's switch for wheels, kept by the servo itself. The STS servos have no host timeout, and in
 // wheel mode they keep their last speed when the host goes silent. In step mode (3) every goal written
 // *adds* that many steps to what the servo still has to travel, and the present-position register reads
@@ -15,11 +18,13 @@ namespace sts_hardware_interface::step_deadman
 {
 
 /// Operating mode register value: step servo mode.
-constexpr uint8_t kModeStep = 3;
+constexpr uint8_t MODE_STEP = 3;
 /// Slowest speed sent with a top-up: 0 would mean "as fast as the servo can".
-constexpr int kMinSpeed = 50;
+constexpr int MIN_SPEED = 50;
+/// Acceleration used when none is set: 0 would be the servo's maximum, whose braking distance is unknown.
+constexpr int DEFAULT_ACC = 50;
 /// A correction smaller than this is left alone once the command is zero.
-constexpr int kRestSteps = 8;
+constexpr int REST_STEPS = 8;
 
 struct TopUp
 {
@@ -54,11 +59,11 @@ inline TopUp top_up(int command, int measured, int remaining, double horizon_s, 
     target = static_cast<int>(std::lround(std::copysign(kept, remaining)));
   }
   int add = std::clamp(target - remaining, -32000, 32000);
-  if (command == 0 && std::abs(add) < kRestSteps) {
+  if (command == 0 && std::abs(add) < REST_STEPS) {
     add = 0;
   }
   // The commanded speed, not the measured one: sending back what was measured lets noise ratchet it up.
-  return {add, std::max(command != 0 ? std::abs(command) : std::abs(measured), kMinSpeed)};
+  return {add, std::max(command != 0 ? std::abs(command) : std::abs(measured), MIN_SPEED)};
 }
 
 }  // namespace sts_hardware_interface::step_deadman

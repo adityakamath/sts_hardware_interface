@@ -48,7 +48,7 @@ The STS Hardware Interface is a `ros2_control` SystemInterface plugin that conne
 - **on_init()** → parses URDF params; detects read-only joints (no `<command_interface>` entries → `torque=0`, excluded from all write loops); builds servo/velocity/PWM mode index groups
 - **on_configure()** → creates `/emergency_stop` service (even in mock mode); opens serial port; pings all motors and logs each motor's model number and firmware version (read-only); writes optional EEPROM params (PID coefficients, `protection_current`, `overload_torque`, `return_delay`, `deadband`, `internal_*` registers) per joint; writes each Mode 0 joint's `min_position`/`max_position` into the servo's angle-limit registers when they differ (see [Servo angle limits](#configuration-parameters))
 - **on_configure()** → creates `/one_key_calibration` (`sts_hardware_interface/srv/OneKeyCalibration`) unconditionally — calibration is mode-agnostic
-- **on_activate()** → `InitMotor(motor_id, mode, torque)` per joint — commanded joints: `torque=1`; read-only joints: `torque=0`. With `hold_position_on_activate=true`, each commanded position-mode joint's `position` command is then seeded from the motor's real position (retried per motor; activation fails if a position cannot be read) so the servo holds still instead of moving to the initial 0.0 command
+- **on_activate()** → `InitMotor(motor_id, mode, torque)` per joint — commanded joints: `torque=1`; read-only joints: `torque=0`. With `velocity_deadman` set, commanded velocity joints get step mode instead (see [Velocity deadman](#velocity-deadman)). With `hold_position_on_activate=true`, each commanded position-mode joint's `position` command is then seeded from the motor's real position (retried per motor; activation fails if a position cannot be read) so the servo holds still instead of moving to the initial 0.0 command
 - **Active cycle** → `read()` sends one SyncRead request for every motor's feedback block, then collects each motor's reply (7 state interfaces); the whole read is time-boxed by `read_cycle_budget_ms`, and a motor that is skipped keeps its last state; `write()` uses SyncWrite per mode group when `use_sync_write=true` and >1 joint/group, else individual writes; read-only joints excluded from all write groups
 - **on_deactivate()** → `stop_motor()` per joint (individual writes), `EnableTorque(0)` all joints; returns to INACTIVE — may call `on_activate()` again or `on_cleanup()` to close serial
 - **on_cleanup() / on_shutdown()** → disables torque, closes serial port
@@ -74,6 +74,8 @@ Each motor can be configured independently in one of three modes:
   - **Mode 1 (Velocity)**: Sets the target continuous rotation speed
 
 - **Mode 2 (PWM/Effort)**: This is open-loop control with NO velocity or acceleration parameters. It directly controls motor power via PWM duty cycle, bypassing all position and velocity feedback loops.
+
+With [`velocity_deadman`](#velocity-deadman) set, a velocity joint's servo runs in step mode (3). To the URDF and the controllers it is still Mode 1.
 
 ### One-Key Midpoint Calibration Service
 
@@ -244,6 +246,7 @@ Configure these at the `<hardware>` level in your URDF:
 | `communication_timeout_ms` | int | 100 | 1-1000 | Serial communication timeout (ms) |
 | `read_cycle_budget_ms` | int | 15 | 1-1000 | Time budget (ms) for the per-cycle SyncRead replies across all motors. Once it is spent, the remaining motors are skipped for that cycle (their last state is kept, and it is not counted as a read error). Without it, each unresponsive motor could block for up to `communication_timeout_ms` and the delays would stack within one cycle. |
 | `use_sync_write` | bool | true | true/false | Batch commands for multiple motors |
+| `velocity_deadman` | double | 0 | 0, or 0.2–2.0 s | Velocity-mode joints only. Seconds of travel each servo keeps queued; `0` = off. See [Velocity deadman](#velocity-deadman). |
 | `enable_mock_mode` | bool | false | true/false | Simulation mode (no hardware required) |
 | `proportional_vel_max` | int | 0 | 0–(smallest per-joint `max_velocity_steps` among servo-mode joints) | **SyncWrite only.** Velocity (steps/s) assigned to the servo joint with the largest \|target_position − current_position\| delta. All others are scaled proportionally so every joint arrives at its target at the same time. Set to `0` to disable (falls back to per-joint commanded velocity, or raw 0 = hardware max speed if the interface is not declared). Has no effect when `use_sync_write=false`. |
 | `proportional_vel_deadband` | double | 0.01 | ≥ 0.0 rad | **SyncWrite only.** Minimum max-delta (rad) below which all joints revert to their commanded velocity (avoids noise-driven re-scaling at steady-state). Has no effect when `use_sync_write=false` or `proportional_vel_max=0`. |
@@ -434,6 +437,38 @@ A controller keeps its old command during an emergency stop, and a servo keeps i
 
 Mock mode is unchanged: it already sets the command to the present position during the stop. The controllers themselves still hold their old command; `so_arm_ros2`'s `teleop_manager_node` switches them off and on around the stop.
 
+### Velocity deadman
+
+**Problem.** In wheel mode a servo holds its goal speed with no regard for the host, and the register map has no host timeout. Every other stop in this driver needs code to run.
+
+**Mechanism.** In step mode (operating mode 3, angle limits 0) the goal position is a signed number of steps that is *added* to what the servo still has to travel, and the present-position register (56) reads what remains. So the servo itself counts the command down. The driver keeps a short queue and tops it up; a host that stops writing leaves a queue that runs out.
+
+Each cycle, per wheel (`step_deadman.hpp`, no ROS or serial dependency):
+
+```
+command != 0:  target = command × max(velocity_deadman, |command| / (2a) + 0.1 s)
+command == 0:  target = min(measured² / (2a), remaining)     -- keep only the braking distance
+add   = target - remaining
+speed = |command|, or |measured| while braking, never below 50 steps/s
+```
+
+`a` is the acceleration register × 100 steps/s².
+
+- The first line's floor is the braking distance plus a margin: with less queued, the servo decelerates towards the end of the queue and never reaches the commanded speed.
+- Cancelling the whole queue at speed overshoots and would run backwards afterwards, so a stop leaves the braking distance queued.
+- The speed sent is the commanded one. Echoing the measured speed lets noise ratchet it upwards.
+- An acceleration of 0 (the servo's maximum) is replaced by 50, because the braking distance is worked out from it. Proportional acceleration applies as in wheel mode (SyncWrite with several wheels), without the zero it sends when cruising.
+
+**Writes.** `write_steps()` sends the additions with `SyncWritePosEx`, or `WritePosEx` per wheel.
+
+**Reads.** `read()` accumulates `position` from the steps that left the queue, with the same sign inversion as velocity. While the emergency stop is on, the torque-off drops the queue and nothing is accumulated.
+
+**A failed or skipped read** leaves `remaining` at the predicted value, which includes what was just sent. The driver then adds nothing more, so a broken receive path runs the queue out instead of letting it grow.
+
+**Mode and EEPROM.** `InitMotor` is not used for these joints: `init_step_mode()` writes the mode and the angle limits only when they differ, so a normal start writes nothing, and a servo that lost power stays in step mode. Activation with `velocity_deadman` `0` calls `InitMotor`, which restores wheel mode. The same applies during error recovery.
+
+**Limits.** Torque stays on after the queue runs out. Travel after the host goes silent is at most what was queued plus the deceleration. A fault that leaves the driver writing stale commands is not covered: that is the controller's timeout.
+
 ### Serial port lock
 
 `on_configure()` takes an exclusive advisory lock (`flock(LOCK_EX | LOCK_NB)`) on a separate read-only file descriptor of the serial port (`port_lock.hpp`). A second driver, in the same or another process, is refused with `Serial port not available: <port> is in use by another process`, instead of two processes talking on one bus. The kernel drops the lock when the process dies, also on SIGKILL, and `on_cleanup()` releases it after the port is closed. The lock is advisory: a program that does not call `flock` (a terminal program, STSLab) can still open the port. It is a no-op on Windows.
@@ -444,7 +479,7 @@ The torque-enable register (address 40) is servo RAM, and the SDK register map h
 
 The handler calls only async-signal-safe functions. It writes the prebuilt frames `FF FF <id> 04 03 28 00 <checksum>` for every configured motor, each twice (a crash in the middle of a normal write leaves half a frame on the bus, which can swallow the first copy), drains the port with a one-second alarm as the timeout, restores the previous action and raises the signal again, so the process ends the way it would have. An action that was `SIG_IGN` is left alone (SIGHUP under `nohup`). The SDK keeps its port handle protected, so the driver reads it through a small derived class.
 
-It is tested with a pipe (`test_crash_torque_off`) and in a real `ros2_control_node` against a pseudo-terminal, not yet on a servo. It does not cover SIGKILL, power loss, a USB drop or a hung driver: nothing can run then.
+It is tested with a pipe (`test_crash_torque_off`) and in a real `ros2_control_node` against a pseudo-terminal, not yet on a servo. It does not cover SIGKILL, power loss, a USB drop or a hung driver: nothing can run then. For wheels, the [velocity deadman](#velocity-deadman) stops the motion in those cases; the torque stays on.
 
 ### Automatic Error Recovery
 
@@ -462,7 +497,7 @@ The hardware interface automatically recovers from communication failures:
 1. Close serial port
 2. Reopen serial connection
 3. Ping all motors to verify presence
-4. Reinitialize each motor with configured operating mode
+4. Reinitialize each motor with configured operating mode (step mode for wheels with `velocity_deadman`)
 5. Re-enable torque on commanded joints (readonly joints remain torque-disabled)
 
 ```mermaid
@@ -647,6 +682,7 @@ See [config/single_motor_velocity.urdf.xacro](../config/single_motor_velocity.ur
 - One motor in velocity mode
 - Disabled SyncWrite (single motor)
 - Configurable motor ID via launch argument
+- Optional velocity deadman via the `velocity_deadman` launch argument (off by default)
 
 ### Single Motor (Position Mode)
 
@@ -662,6 +698,7 @@ See [config/mixed_mode.urdf.xacro](../config/mixed_mode.urdf.xacro):
 - Six motors in three modes (two per mode)
 - Enabled SyncWrite for coordination
 - Demonstrates position, velocity, and effort control
+- Shows where to turn on the velocity deadman for its wheels (commented out)
 
 ---
 
@@ -673,6 +710,8 @@ See [config/mixed_mode.urdf.xacro](../config/mixed_mode.urdf.xacro):
 | **Position drift/jumps** | Incorrect position limits; position wrapping at 2π; encoder issues | Verify `min_position`/`max_position` range; check position limits match mechanism; monitor raw encoder values |
 | **Communication errors** | Controller update rate too high; too many motors on bus; cable quality issues | Decrease controller `update_rate`; enable `use_sync_write: true`; reduce number of state interfaces; test with single motor first |
 | **SyncWrite silently sends nothing** | Motor count on one bus exceeds SyncWrite's packet-length ceiling (255 bytes → 31 motors at 7 bytes/motor) | Split motors across multiple `serial_port`s/controllers, or disable `use_sync_write` for that group |
+| **Wheel keeps turning after the host hangs or the driver is killed** | Wheel mode has no host timeout | Set `velocity_deadman` (see [Velocity deadman](#velocity-deadman)) |
+| **Wheel does not move from other software after using the deadman** | The servo is still in step mode | Start the driver once with `velocity_deadman` `0`, or set the operating mode to 1 and restore the angle limits with your tool |
 | **Emergency stop stuck** | Emergency stop not released; hardware error state | Call `/emergency_stop` service with `data: false`; restart controller_manager; check motor error states |
 | **Consecutive errors** | Loose connections; power supply issues; motor firmware errors | Check serial cable connections; verify motor power supply (6-12V); monitor error recovery attempts — the log line now names the fault (e.g. `overheat error`, `voltage error`, `overload error`) instead of a raw error code, decoded via `conversions::decode_servo_error()` |
 
@@ -687,6 +726,7 @@ The package ships with a comprehensive test suite covering unit conversion math,
 ```
 test/
 ├── test_conversions.cpp              # Pure unit tests — zero ROS dependency
+├── test_step_deadman.cpp             # Pure unit tests — what the velocity deadman queues
 ├── test_hardware_interface.cpp       # Mock-mode hardware interface tests
 ├── test_single_motor_velocity.launch.py  # Integration: single motor (velocity mode)
 ├── test_single_motor_position.launch.py  # Integration: single motor (position mode)
@@ -696,7 +736,7 @@ test/
 
 **Separation of concerns:**
 
-- **C++ unit tests** (`ament_add_gtest`) are compiled and run as standalone executables, without `controller_manager`. `test_conversions.cpp` is pure logic with no ROS dependency; `test_hardware_interface.cpp` drives `STSHardwareInterface` directly in mock mode (lifecycle, services, read/write) with a small client node.
+- **C++ unit tests** (`ament_add_gtest`) are compiled and run as standalone executables, without `controller_manager`. `test_conversions.cpp` and `test_step_deadman.cpp` are pure logic with no ROS dependency; `test_hardware_interface.cpp` drives `STSHardwareInterface` directly in mock mode (lifecycle, services, read/write) with a small client node.
 - **Launch tests** (`add_launch_test`) spin up the real `controller_manager` node in mock mode and validate the live system against expected ROS 2 topic and service behavior.
 
 ---
@@ -719,6 +759,12 @@ test/
 
 ---
 
+### Unit Tests: `test_step_deadman.cpp`
+
+The queue arithmetic of the [velocity deadman](#velocity-deadman): the queue is kept at the horizon and never below the braking distance; nothing is added while it is full; a stop keeps only the braking distance; a standstill cancels leftovers; reversal goes through the queue; the speed sent is the commanded one and never zero. The serial side (step mode, EEPROM) needs a servo and is not covered.
+
+---
+
 ### Unit Tests: `test_hardware_interface.cpp`
 
 **52 tests** exercising the full `STSHardwareInterface` in mock mode, covering every branch of the lifecycle. Related checks share one test, for example one test per group of parameters in the table below.
@@ -732,6 +778,7 @@ test/
 | `communication_timeout_ms` | Missing, non-integer strings, out-of-range → `RETURN_ERROR` |
 | `max_velocity_steps` (per joint) | Missing (defaults to 3400), non-positive, non-integer strings → `RETURN_ERROR` |
 | `proportional_acc_max` | Non-integer strings, out-of-range [0–254] → `RETURN_ERROR` |
+| `velocity_deadman` | 0 and 0.2–2.0 accepted; other values and non-numbers → `RETURN_ERROR` |
 | `proportional_acc_deadband` | Non-number strings, negative values → `RETURN_ERROR` |
 | `proportional_vel_max` | Non-integer strings, negative, or exceeding the smallest per-joint `max_velocity_steps` among servo-mode joints → `RETURN_ERROR` |
 | `proportional_vel_deadband` | Non-number strings, negative values → `RETURN_ERROR` |
@@ -875,7 +922,7 @@ colcon test-result --verbose
 
 # Run only the C++ unit tests (faster, no ROS nodes)
 colcon test --packages-select sts_hardware_interface \
-  --ctest-args -R "test_conversions|test_hardware_interface"
+  --ctest-args -R "test_conversions|test_hardware_interface|test_step_deadman"
 
 # Run only the launch integration tests
 colcon test --packages-select sts_hardware_interface \
